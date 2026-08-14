@@ -1000,7 +1000,7 @@ ctx.sessionManager.getLeafId()              // Current leaf entry ID
 
 ### ctx.modelRegistry / ctx.model / ctx.thinkingLevel / ctx.scopedModels / ctx.modelStateProvenance
 
-Access to models, providers, and resolved authentication. `ctx.modelRegistry.getProvider(id)` returns the effective pi-ai provider, while `getProviderAuth(id)` resolves its current API key, headers, base URL, and provider-scoped environment without requiring a loaded model. `ctx.model` is the active model, and `ctx.thinkingLevel` is its current effective thinking level.
+Access to models, providers, and resolved authentication. `ctx.modelRegistry.getProvider(id)` returns the effective pi-ai provider, while `getProviderAuth(id)` resolves its current API key, headers, base URL, and provider-scoped environment without requiring a loaded model. `ctx.model` is the active model, and `ctx.thinkingLevel` is its current effective thinking level. `ctx.modelRegistry.clampThinkingLevel(model, level)` returns the host-computed effective level for a candidate model without changing session state; use it when preflighting a requested profile.
 
 `ctx.modelStateProvenance` is a read-only host-assigned description of the initial selection: `modelSource` is `cli`, `sdk`, `session`, `scoped`, `settings`, or `fallback`; `thinkingSource` is `cli`, `model-suffix`, `sdk`, `session`, `scoped`, `settings`, or `clamped`; and `explicitModel`/`explicitThinking` identify deliberate launch-time choices. It grants no control and must not be inferred from the resolved model pair. The same value is available as `event.modelStateProvenance` on `session_start`.
 
@@ -1466,6 +1466,9 @@ Persist extension data. Custom entries do NOT participate in LLM context. In int
 pi.appendEntry("my-state", { count: 42 });
 pi.appendEntry("status-card", { title: "Indexed files", count: 17 });
 
+// Persist before publishing, for prepared state before a later host action
+pi.appendEntryDurable("prepared-intent", { correlationId: "route-1" });
+
 // Restore on reload
 pi.on("session_start", async (_event, ctx) => {
   for (const entry of ctx.sessionManager.getEntries()) {
@@ -1475,6 +1478,19 @@ pi.on("session_start", async (_event, ctx) => {
   }
 });
 ```
+
+### pi.appendEntryDurable(customType, data?)
+
+Persist a custom entry before publishing it to the in-memory session tree. A persistence failure throws and leaves the entry unpublished. Use this for prepared state that must be durable before a later host-side effect; ordinary `pi.appendEntry()` retains its existing publish behavior.
+
+```typescript
+pi.appendEntryDurable("prepared-intent", {
+  correlationId: "route-1",
+  target: "reasoning",
+});
+```
+
+Custom entries do not participate in LLM context. This is process-level persistence behavior and does not claim filesystem crash consistency.
 
 ### pi.setSessionName(name)
 

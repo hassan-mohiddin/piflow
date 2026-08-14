@@ -3035,6 +3035,13 @@ export class AgentSession {
 						this._emit({ type: "entry_appended", entry });
 					}
 				},
+				appendEntryDurable: (customType, data) => {
+					const entryId = this.sessionManager.appendCustomEntryDurable(customType, data);
+					const entry = this.sessionManager.getEntry(entryId);
+					if (entry) {
+						this._emit({ type: "entry_appended", entry });
+					}
+				},
 				setSessionName: (name) => {
 					this.setSessionName(name);
 				},

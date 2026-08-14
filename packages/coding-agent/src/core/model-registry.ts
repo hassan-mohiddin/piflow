@@ -1,14 +1,16 @@
-import type {
-	Api,
-	AssistantMessage,
-	AuthResult,
-	Context,
-	Model,
-	ModelsApiStreamOptions,
-	ModelsRefreshOptions,
-	ModelsRefreshResult,
-	Provider,
-	ProviderHeaders,
+import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
+import {
+	type Api,
+	type AssistantMessage,
+	type AuthResult,
+	type Context,
+	clampThinkingLevel as clampModelThinkingLevel,
+	type Model,
+	type ModelsApiStreamOptions,
+	type ModelsRefreshOptions,
+	type ModelsRefreshResult,
+	type Provider,
+	type ProviderHeaders,
 } from "@earendil-works/pi-ai";
 import type { ModelRuntime } from "./model-runtime.ts";
 import type { AuthStatus, ProviderConfigInput } from "./provider-composer.ts";
@@ -59,6 +61,11 @@ export class ModelRegistry {
 
 	hasConfiguredAuth(model: Model<Api>): boolean {
 		return this.runtime.hasConfiguredAuth(model.provider);
+	}
+
+	/** Resolve the effective thinking level without changing session state. */
+	clampThinkingLevel<TApi extends Api>(model: Model<TApi>, level: ThinkingLevel): ThinkingLevel {
+		return clampModelThinkingLevel(model, level) as ThinkingLevel;
 	}
 
 	async getApiKeyAndHeaders(model: Model<Api>): Promise<ResolvedRequestAuth> {

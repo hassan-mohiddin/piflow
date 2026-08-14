@@ -1343,6 +1343,9 @@ export interface ExtensionAPI {
 	/** Append a custom entry to the session for state persistence (not sent to LLM). */
 	appendEntry<T = unknown>(customType: string, data?: T): void;
 
+	/** Persist a custom entry before publishing it to the in-memory session tree. */
+	appendEntryDurable<T = unknown>(customType: string, data?: T): void;
+
 	// =========================================================================
 	// Session Metadata
 	// =========================================================================
@@ -1594,6 +1597,7 @@ export type SendUserMessageHandler = (
 ) => void;
 
 export type AppendEntryHandler = <T = unknown>(customType: string, data?: T) => void;
+export type AppendEntryDurableHandler = <T = unknown>(customType: string, data?: T) => void;
 
 export type SetSessionNameHandler = (name: string) => void;
 
@@ -1726,6 +1730,7 @@ export interface ExtensionActions {
 	sendMessage: SendMessageHandler;
 	sendUserMessage: SendUserMessageHandler;
 	appendEntry: AppendEntryHandler;
+	appendEntryDurable: AppendEntryDurableHandler;
 	setSessionName: SetSessionNameHandler;
 	getSessionName: GetSessionNameHandler;
 	setLabel: SetLabelHandler;

@@ -75,6 +75,50 @@ describe("AgentSession model and extension characterization", () => {
 		).toEqual([`${nextModel.provider}/${nextModel.id}`]);
 	});
 
+	it("exposes durable extension entries without publishing after persistence failure", async () => {
+		let extensionApi: ExtensionAPI | undefined;
+		const harness = await createHarness({
+			extensionFactories: [
+				(pi) => {
+					extensionApi = pi;
+				},
+			],
+		});
+		harnesses.push(harness);
+
+		const before = harness.sessionManager.getEntries();
+		const persist = harness.sessionManager._persist;
+		harness.sessionManager._persist = () => {
+			throw new Error("persist failed");
+		};
+		expect(() => extensionApi!.appendEntryDurable("prepared_intent", { correlationId: "route-1" })).toThrow(
+			"persist failed",
+		);
+		expect(harness.sessionManager.getEntries()).toEqual(before);
+		harness.sessionManager._persist = persist;
+
+		extensionApi!.appendEntryDurable("prepared_intent", { correlationId: "route-1" });
+		expect(harness.sessionManager.getEntries().at(-1)).toMatchObject({
+			type: "custom",
+			customType: "prepared_intent",
+			data: { correlationId: "route-1" },
+		});
+	});
+
+	it("exposes host-owned thinking-level clamping without mutating session state", async () => {
+		const harness = await createHarness({ models: [{ id: "faux-1", name: "One", reasoning: true }] });
+		harnesses.push(harness);
+		const model = harness.modelRuntime.getModel("faux", "faux-1")!;
+		model.thinkingLevelMap = { high: null, xhigh: null, max: null };
+		const context = harness.session.extensionRunner.createContext();
+		const beforeModel = harness.session.model;
+		const beforeThinking = harness.session.thinkingLevel;
+
+		expect(context.modelRegistry.clampThinkingLevel(model, "max")).toBe("medium");
+		expect(harness.session.model).toBe(beforeModel);
+		expect(harness.session.thinkingLevel).toBe(beforeThinking);
+	});
+
 	it("assigns authentication origin to successful and blocked default-model selection", async () => {
 		let extensionApi: ExtensionAPI | undefined;
 		const harness = await createHarness({
