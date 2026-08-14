@@ -6,7 +6,7 @@
  */
 
 import { createInterface } from "node:readline";
-import { type ImageContent, modelsAreEqual } from "@earendil-works/pi-ai";
+import { clampThinkingLevel, type ImageContent, modelsAreEqual } from "@earendil-works/pi-ai";
 import chalk from "chalk";
 import { type Args, type Mode, parseArgs, printHelp } from "./cli/args.ts";
 import {
@@ -41,10 +41,16 @@ import {
 } from "./core/agent-session-services.ts";
 import { formatNoModelsAvailableMessage } from "./core/auth-guidance.ts";
 import { AuthStorage, ReadOnlyAuthStorage } from "./core/auth-storage.ts";
+import { DEFAULT_THINKING_LEVEL } from "./core/defaults.ts";
 import { exportFromFile } from "./core/export-html/index.ts";
 import type { InlineExtension } from "./core/extensions/types.ts";
 import { applyHttpProxySettings, configureHttpDispatcher } from "./core/http-dispatcher.ts";
-import { resolveCliModel, resolveModelScope, type ScopedModel } from "./core/model-resolver.ts";
+import {
+	type InitialModelStateProvenance,
+	resolveCliModel,
+	resolveModelScope,
+	type ScopedModel,
+} from "./core/model-resolver.ts";
 import { ModelRuntime } from "./core/model-runtime.ts";
 import { restoreStdout, takeOverStdout } from "./core/output-guard.ts";
 import { type AppMode, resolveProjectTrusted } from "./core/project-trust.ts";
@@ -450,7 +456,25 @@ async function createSessionManager(
 	return SessionManager.create(cwd, sessionDir, { id: parsed.sessionId });
 }
 
-function buildSessionOptions(
+/** @internal Whether the active branch contains state that startup selection must preserve. */
+export function hasRestorableSessionState(sessionManager: SessionManager): boolean {
+	return sessionManager
+		.getBranch()
+		.some((entry) =>
+			[
+				"message",
+				"custom_message",
+				"model_change",
+				"model_state_change",
+				"thinking_level_change",
+				"compaction",
+				"branch_summary",
+			].includes(entry.type),
+		);
+}
+
+/** @internal Exposed for host provenance characterization tests. */
+export function buildSessionOptions(
 	parsed: Args,
 	scopedModels: ScopedModel[],
 	hasExistingSession: boolean,
@@ -546,6 +570,85 @@ function buildSessionOptions(
 	}
 
 	return { options, cliThinkingFromModel, diagnostics };
+}
+
+/** @internal Exposed for host provenance characterization tests. */
+export function buildInitialModelStateProvenance(options: {
+	parsed: Args;
+	scopedModels: ScopedModel[];
+	sessionOptions: CreateAgentSessionOptions;
+	cliThinkingFromModel: boolean;
+	sessionManager: SessionManager;
+	modelRuntime: ModelRuntime;
+	settingsManager: SettingsManager;
+}): InitialModelStateProvenance {
+	const { parsed, scopedModels, sessionOptions, cliThinkingFromModel, sessionManager, modelRuntime, settingsManager } =
+		options;
+	const sessionContext = sessionManager.buildSessionContext();
+	const hasExistingSession = hasRestorableSessionState(sessionManager);
+	const hasThinkingEntry = sessionManager
+		.getBranch()
+		.some((entry) => entry.type === "thinking_level_change" || entry.type === "model_state_change");
+	const explicitModel = parsed.model !== undefined && sessionOptions.model !== undefined;
+	const selectedScopedModel = scopedModels.find(
+		(scoped) => sessionOptions.model !== undefined && modelsAreEqual(scoped.model, sessionOptions.model),
+	);
+	const scopedSelection = !hasExistingSession && selectedScopedModel !== undefined;
+	const restoredModel = sessionContext.model
+		? modelRuntime.getModel(sessionContext.model.provider, sessionContext.model.modelId)
+		: undefined;
+	const restoredModelIsUsable =
+		hasExistingSession && restoredModel !== undefined && modelRuntime.hasConfiguredAuth(restoredModel.provider);
+	const settingsProvider = settingsManager.getDefaultProvider();
+	const settingsModelId = settingsManager.getDefaultModel();
+	const settingsModel =
+		settingsProvider && settingsModelId ? modelRuntime.getModel(settingsProvider, settingsModelId) : undefined;
+	const settingsModelIsUsable = settingsModel !== undefined && modelRuntime.hasConfiguredAuth(settingsModel.provider);
+	const modelSource: InitialModelStateProvenance["modelSource"] = explicitModel
+		? "cli"
+		: scopedSelection
+			? "scoped"
+			: restoredModelIsUsable
+				? "session"
+				: settingsModelIsUsable
+					? "settings"
+					: "fallback";
+
+	let thinkingSource: InitialModelStateProvenance["thinkingSource"];
+	if (parsed.thinking !== undefined) {
+		thinkingSource = "cli";
+	} else if (cliThinkingFromModel) {
+		thinkingSource = "model-suffix";
+	} else if (scopedSelection && selectedScopedModel?.thinkingLevel !== undefined) {
+		thinkingSource = "scoped";
+	} else if (hasExistingSession && hasThinkingEntry) {
+		thinkingSource = "session";
+	} else {
+		thinkingSource = "settings";
+	}
+
+	const requestedThinkingLevel = (sessionOptions.thinkingLevel ??
+		(hasExistingSession && hasThinkingEntry
+			? sessionContext.thinkingLevel
+			: (settingsManager.getDefaultThinkingLevel() ?? DEFAULT_THINKING_LEVEL))) as NonNullable<
+		CreateAgentSessionOptions["thinkingLevel"]
+	>;
+	const selectedModel =
+		sessionOptions.model ??
+		(restoredModelIsUsable ? restoredModel : undefined) ??
+		(settingsModelIsUsable ? settingsModel : undefined) ??
+		modelRuntime.getAvailableSnapshot()[0];
+	const effectiveThinkingLevel = selectedModel
+		? (clampThinkingLevel(selectedModel, requestedThinkingLevel) as CreateAgentSessionOptions["thinkingLevel"])
+		: "off";
+	if (effectiveThinkingLevel !== requestedThinkingLevel) thinkingSource = "clamped";
+
+	return {
+		modelSource,
+		thinkingSource,
+		explicitModel,
+		explicitThinking: parsed.thinking !== undefined || cliThinkingFromModel,
+	};
 }
 
 function resolveCliPaths(cwd: string, paths: string[] | undefined): string[] | undefined {
@@ -803,7 +906,7 @@ export async function main(args: string[], options?: MainOptions) {
 		} = buildSessionOptions(
 			parsed,
 			scopedModels,
-			sessionManager.buildSessionContext().messages.length > 0,
+			hasRestorableSessionState(sessionManager),
 			modelRuntime,
 			settingsManager,
 		);
@@ -820,10 +923,25 @@ export async function main(args: string[], options?: MainOptions) {
 			}
 		}
 
+		const modelStateProvenance = buildInitialModelStateProvenance({
+			parsed,
+			scopedModels,
+			sessionOptions,
+			cliThinkingFromModel,
+			sessionManager,
+			modelRuntime,
+			settingsManager,
+		});
+		const runtimeSessionStartEvent = {
+			...(sessionStartEvent ?? { type: "session_start" as const, reason: "startup" as const }),
+			modelStateProvenance,
+		};
+
 		const created = await createAgentSessionFromServices({
 			services,
 			sessionManager,
-			sessionStartEvent,
+			sessionStartEvent: runtimeSessionStartEvent,
+			modelStateProvenance,
 			model: sessionOptions.model,
 			thinkingLevel: sessionOptions.thinkingLevel,
 			scopedModels: sessionOptions.scopedModels,

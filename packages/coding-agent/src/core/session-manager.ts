@@ -29,6 +29,8 @@ import {
 
 export const CURRENT_SESSION_VERSION = 3;
 
+const MAX_CORRELATION_ID_LENGTH = 256;
+
 export interface SessionHeader {
 	type: "session";
 	version?: number; // v1 sessions don't have this
@@ -64,6 +66,14 @@ export interface ModelChangeEntry extends SessionEntryBase {
 	type: "model_change";
 	provider: string;
 	modelId: string;
+}
+
+export interface ModelStateChangeEntry extends SessionEntryBase {
+	type: "model_state_change";
+	provider: string;
+	modelId: string;
+	thinkingLevel: string;
+	correlationId?: string;
 }
 
 export interface CompactionEntry<T = unknown> extends SessionEntryBase {
@@ -145,6 +155,7 @@ export type SessionEntry =
 	| SessionMessageEntry
 	| ThinkingLevelChangeEntry
 	| ModelChangeEntry
+	| ModelStateChangeEntry
 	| CompactionEntry
 	| BranchSummaryEntry
 	| CustomEntry
@@ -366,8 +377,11 @@ function getSessionContextSettings(path: SessionEntry[]): Pick<SessionContext, "
 	for (const entry of path) {
 		if (entry.type === "thinking_level_change") {
 			thinkingLevel = entry.thinkingLevel;
-		} else if (entry.type === "model_change") {
+		} else if (entry.type === "model_change" || entry.type === "model_state_change") {
 			model = { provider: entry.provider, modelId: entry.modelId };
+			if (entry.type === "model_state_change") {
+				thinkingLevel = entry.thinkingLevel;
+			}
 		} else if (entry.type === "message" && entry.message.role === "assistant") {
 			model = { provider: entry.message.provider, modelId: entry.message.model };
 		}
@@ -1012,11 +1026,11 @@ export class SessionManager {
 		return this.sessionFile;
 	}
 
-	_persist(entry: SessionEntry): void {
+	_persist(entry: SessionEntry, prospectiveFileEntries: FileEntry[] = this.fileEntries, force = false): void {
 		if (!this.persist || !this.sessionFile) return;
 
-		const hasAssistant = this.fileEntries.some((e) => e.type === "message" && e.message.role === "assistant");
-		if (!hasAssistant) {
+		const hasAssistant = prospectiveFileEntries.some((e) => e.type === "message" && e.message.role === "assistant");
+		if (!hasAssistant && !force) {
 			if (this.flushed) {
 				appendFileSync(this.sessionFile, `${JSON.stringify(entry)}\n`);
 			} else {
@@ -1029,7 +1043,7 @@ export class SessionManager {
 		if (!this.flushed) {
 			const fd = openSync(this.sessionFile, "wx");
 			try {
-				for (const e of this.fileEntries) {
+				for (const e of prospectiveFileEntries) {
 					writeFileSync(fd, `${JSON.stringify(e)}\n`);
 				}
 			} finally {
@@ -1041,11 +1055,20 @@ export class SessionManager {
 		}
 	}
 
-	private _appendEntry(entry: SessionEntry): void {
+	private _publishEntry(entry: SessionEntry): void {
 		this.fileEntries.push(entry);
 		this.byId.set(entry.id, entry);
 		this.leafId = entry.id;
+	}
+
+	private _appendEntry(entry: SessionEntry): void {
+		this._publishEntry(entry);
 		this._persist(entry);
+	}
+
+	private _appendEntryAfterPersist(entry: SessionEntry, forcePersist = false): void {
+		this._persist(entry, [...this.fileEntries, entry], forcePersist);
+		this._publishEntry(entry);
 	}
 
 	/** Append a message as child of current leaf, then advance leaf. Returns entry id.
@@ -1093,6 +1116,29 @@ export class SessionManager {
 		return entry.id;
 	}
 
+	/** Append a complete model and thinking-level change as one session transition. */
+	appendModelStateChange(provider: string, modelId: string, thinkingLevel: string, correlationId?: string): string {
+		if (
+			correlationId !== undefined &&
+			(typeof correlationId !== "string" || correlationId.length > MAX_CORRELATION_ID_LENGTH)
+		) {
+			throw new Error(`correlationId must be a string of at most ${MAX_CORRELATION_ID_LENGTH} characters`);
+		}
+
+		const entry: ModelStateChangeEntry = {
+			type: "model_state_change",
+			id: generateId(this.byId),
+			parentId: this.leafId,
+			timestamp: new Date().toISOString(),
+			provider,
+			modelId,
+			thinkingLevel,
+			...(correlationId === undefined ? {} : { correlationId }),
+		};
+		this._appendEntryAfterPersist(entry, correlationId !== undefined);
+		return entry.id;
+	}
+
 	/** Append a compaction summary as child of current leaf, then advance leaf. Returns entry id. */
 	appendCompaction<T = unknown>(
 		summary: string,
@@ -1129,6 +1175,20 @@ export class SessionManager {
 			timestamp: new Date().toISOString(),
 		};
 		this._appendEntry(entry);
+		return entry.id;
+	}
+
+	/** Append extension state durably before publishing it to the in-memory session tree. */
+	appendCustomEntryDurable(customType: string, data?: unknown): string {
+		const entry: CustomEntry = {
+			type: "custom",
+			customType,
+			data,
+			id: generateId(this.byId),
+			parentId: this.leafId,
+			timestamp: new Date().toISOString(),
+		};
+		this._appendEntryAfterPersist(entry, true);
 		return entry.id;
 	}
 

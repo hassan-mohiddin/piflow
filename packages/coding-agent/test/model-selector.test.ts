@@ -21,6 +21,33 @@ describe("model selector", () => {
 		harness = undefined;
 	});
 
+	it("delegates selection without mutating global defaults", async () => {
+		harness = await createHarness({
+			models: [
+				{ id: "faux-1", name: "One", reasoning: true },
+				{ id: "faux-2", name: "Two", reasoning: true },
+			],
+		});
+		const defaultsBefore = harness.settingsManager.getGlobalSettings();
+		let selectedModel: string | undefined;
+		const selector = new ModelSelectorComponent(
+			createFakeTui(),
+			harness.getModel("faux-1"),
+			harness.session.modelRuntime,
+			[],
+			(model) => {
+				selectedModel = model.id;
+			},
+			() => {},
+		);
+
+		selector.handleInput("\x1b[B");
+		selector.handleInput("\r");
+
+		expect(selectedModel).toBe("faux-2");
+		expect(harness.settingsManager.getGlobalSettings()).toEqual(defaultsBefore);
+	});
+
 	it("lists every catalog that failed to refresh", async () => {
 		harness = await createHarness();
 		vi.spyOn(harness.session.modelRuntime, "refresh").mockResolvedValue({
@@ -34,7 +61,6 @@ describe("model selector", () => {
 		const selector = new ModelSelectorComponent(
 			createFakeTui(),
 			harness.getModel(),
-			harness.settingsManager,
 			harness.session.modelRuntime,
 			[],
 			() => {},

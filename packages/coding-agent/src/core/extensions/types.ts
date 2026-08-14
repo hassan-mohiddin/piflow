@@ -54,7 +54,10 @@ import type { ReadonlyFooterDataProvider } from "../footer-data-provider.ts";
 import type { KeybindingsManager } from "../keybindings.ts";
 import type { CustomMessage } from "../messages.ts";
 import type { ModelRegistry } from "../model-registry.ts";
-import type { ScopedModel } from "../model-resolver.ts";
+import type { InitialModelStateProvenance, ScopedModel } from "../model-resolver.ts";
+
+export type { InitialModelSource, InitialModelStateProvenance, InitialThinkingSource } from "../model-resolver.ts";
+
 import type {
 	BranchSummaryEntry,
 	CompactionEntry,
@@ -326,6 +329,8 @@ export interface ExtensionContext {
 	scopedModels: readonly ScopedModel[];
 	/** Current thinking level, when provided by the session runtime. */
 	thinkingLevel?: ThinkingLevel;
+	/** Host-assigned provenance for the initial model/thinking selection. */
+	readonly modelStateProvenance?: InitialModelStateProvenance;
 	/** Whether the agent is idle (not streaming) */
 	isIdle(): boolean;
 	/** Whether project-local trust is active for this context. */
@@ -565,6 +570,8 @@ export interface SessionStartEvent {
 	reason: "startup" | "reload" | "new" | "resume" | "fork";
 	/** Previously active session file. Present for "new", "resume", and "fork". */
 	previousSessionFile?: string;
+	/** Host-assigned provenance for the initial model/thinking selection. */
+	readonly modelStateProvenance?: InitialModelStateProvenance;
 }
 
 /** Fired when the current session metadata changes. */
@@ -789,6 +796,23 @@ export interface ToolExecutionEndEvent {
 // ============================================================================
 
 export type ModelSelectSource = "set" | "cycle" | "restore";
+
+/** Host-assigned source for a supported model-state transition. */
+export type ModelStateOrigin =
+	| { kind: "interactive"; action: "set" | "cycle" | "authenticate" }
+	| { kind: "rpc"; action: "set" | "cycle" }
+	| { kind: "remote"; action: "set" | "cycle" }
+	| { kind: "sdk"; action: "session-api" | "direct-state" }
+	| { kind: "extension"; extensionPath: string }
+	| { kind: "session"; action: "restore" | "replace" | "registry-refresh" };
+
+/** Fired after a complete model/thinking pair has been committed. */
+export interface ModelStateChangeEvent {
+	type: "model_state_change";
+	previous: ModelStateControlSnapshot;
+	current: ModelStateControlSnapshot;
+	origin: ModelStateOrigin;
+}
 
 /** Fired when a new model is selected */
 export interface ModelSelectEvent {
@@ -1051,6 +1075,7 @@ export type ExtensionEvent =
 	| ToolExecutionStartEvent
 	| ToolExecutionUpdateEvent
 	| ToolExecutionEndEvent
+	| ModelStateChangeEvent
 	| ModelSelectEvent
 	| ThinkingLevelSelectEvent
 	| UserBashEvent
@@ -1236,6 +1261,7 @@ export interface ExtensionAPI {
 	on(event: "tool_execution_start", handler: ExtensionHandler<ToolExecutionStartEvent>): void;
 	on(event: "tool_execution_update", handler: ExtensionHandler<ToolExecutionUpdateEvent>): void;
 	on(event: "tool_execution_end", handler: ExtensionHandler<ToolExecutionEndEvent>): void;
+	on(event: "model_state_change", handler: ExtensionHandler<ModelStateChangeEvent>): void;
 	on(event: "model_select", handler: ExtensionHandler<ModelSelectEvent>): void;
 	on(event: "thinking_level_select", handler: ExtensionHandler<ThinkingLevelSelectEvent>): void;
 	on(event: "tool_call", handler: ExtensionHandler<ToolCallEvent, ToolCallEventResult>): void;
@@ -1351,6 +1377,9 @@ export interface ExtensionAPI {
 
 	/** Set the current model. Returns false if no API key available. */
 	setModel(model: Model<any>): Promise<boolean>;
+
+	/** Acquire exclusive ownership of supported session model-state transitions. */
+	acquireModelStateControl(options: ModelStateControlOptions): Promise<ModelStateControlAcquisition>;
 
 	/** Get current thinking level. */
 	getThinkingLevel(): ThinkingLevel;
@@ -1585,11 +1614,80 @@ export type SetActiveToolsHandler = (toolNames: string[]) => void;
 
 export type RefreshToolsHandler = () => void;
 
-export type SetModelHandler = (model: Model<any>) => Promise<boolean>;
+export type SetModelHandler = (model: Model<any>, extensionPath?: string) => Promise<boolean>;
+
+export interface ModelStateControlOptions {
+	label: string;
+}
+
+export interface ModelStateControlRequest {
+	provider: string;
+	modelId: string;
+	thinkingLevel: ThinkingLevel;
+	correlationId?: string;
+}
+
+export interface ModelStateControlSnapshot {
+	model: Model<any> | undefined;
+	thinkingLevel: ThinkingLevel;
+}
+
+export type ModelStateControlTransitionResult =
+	| {
+			status: "applied" | "unchanged";
+			previous: ModelStateControlSnapshot;
+			current: ModelStateControlSnapshot;
+			origin: ModelStateOrigin;
+	  }
+	| {
+			status: "blocked";
+			current: ModelStateControlSnapshot;
+			requested: ModelStateControlRequest;
+			origin: ModelStateOrigin;
+			owner: string;
+	  }
+	| {
+			status: "rejected";
+			current: ModelStateControlSnapshot;
+			origin: ModelStateOrigin;
+			error: string;
+	  };
+
+export type ModelStateControlReleaseResult =
+	| {
+			status: "applied" | "unchanged";
+			current: ModelStateControlSnapshot;
+			previous?: ModelStateControlSnapshot;
+	  }
+	| {
+			status: "unavailable";
+			current: ModelStateControlSnapshot;
+			error?: string;
+	  }
+	| {
+			status: "rejected";
+			current: ModelStateControlSnapshot;
+			error: string;
+	  };
+
+export interface ModelStateControlLease {
+	setState(request: ModelStateControlRequest): Promise<ModelStateControlTransitionResult>;
+	release(): Promise<ModelStateControlReleaseResult>;
+}
+
+export type ModelStateControlAcquisition =
+	| { status: "acquired"; lease: ModelStateControlLease }
+	| { status: "conflict"; owner: string }
+	| { status: "busy" };
+
+export type AcquireModelStateControlHandler = (
+	options: ModelStateControlOptions,
+	extensionPath: string,
+) => Promise<ModelStateControlAcquisition>;
 
 export type GetThinkingLevelHandler = () => ThinkingLevel;
 
-export type SetThinkingLevelHandler = (level: ThinkingLevel) => void;
+export type SetThinkingLevelHandler = (level: ThinkingLevel, extensionPath?: string) => void;
 
 export type SetLabelHandler = (entryId: string, label: string | undefined) => void;
 
@@ -1637,6 +1735,7 @@ export interface ExtensionActions {
 	refreshTools: RefreshToolsHandler;
 	getCommands: GetCommandsHandler;
 	setModel: SetModelHandler;
+	acquireModelStateControl: AcquireModelStateControlHandler;
 	getThinkingLevel: GetThinkingLevelHandler;
 	setThinkingLevel: SetThinkingLevelHandler;
 }
@@ -1648,6 +1747,8 @@ export interface ExtensionActions {
 export interface ExtensionContextActions {
 	getModel: () => Model<any> | undefined;
 	getScopedModels: () => readonly ScopedModel[];
+	/** Host-assigned provenance for the initial model/thinking selection. */
+	getModelStateProvenance?: () => InitialModelStateProvenance | undefined;
 	isIdle: () => boolean;
 	isProjectTrusted: () => boolean;
 	getSignal: () => AbortSignal | undefined;

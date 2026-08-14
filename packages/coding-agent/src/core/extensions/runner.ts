@@ -35,6 +35,7 @@ import type {
 	ExtensionRuntime,
 	ExtensionShortcut,
 	ExtensionUIContext,
+	InitialModelStateProvenance,
 	InputEvent,
 	InputEventResult,
 	InputSource,
@@ -276,6 +277,7 @@ export class ExtensionRunner {
 	private errorListeners: Set<ExtensionErrorListener> = new Set();
 	private getModel: () => Model<any> | undefined = () => undefined;
 	private getScopedModels: () => readonly ScopedModel[] = () => [];
+	private getModelStateProvenance: () => InitialModelStateProvenance | undefined = () => undefined;
 	private isIdleFn: () => boolean = () => true;
 	private isProjectTrustedFn: () => boolean = () => true;
 	private getSignalFn: () => AbortSignal | undefined = () => undefined;
@@ -333,12 +335,14 @@ export class ExtensionRunner {
 		this.runtime.refreshTools = actions.refreshTools;
 		this.runtime.getCommands = actions.getCommands;
 		this.runtime.setModel = actions.setModel;
+		this.runtime.acquireModelStateControl = actions.acquireModelStateControl;
 		this.runtime.getThinkingLevel = actions.getThinkingLevel;
 		this.runtime.setThinkingLevel = actions.setThinkingLevel;
 
 		// Context actions (required)
 		this.getModel = contextActions.getModel;
 		this.getScopedModels = contextActions.getScopedModels;
+		this.getModelStateProvenance = contextActions.getModelStateProvenance ?? (() => undefined);
 		this.isIdleFn = contextActions.isIdle;
 		this.isProjectTrustedFn = contextActions.isProjectTrusted;
 		this.getSignalFn = contextActions.getSignal;
@@ -710,6 +714,10 @@ export class ExtensionRunner {
 			get thinkingLevel() {
 				runner.assertActive();
 				return runner.runtime.getThinkingLevel();
+			},
+			get modelStateProvenance() {
+				runner.assertActive();
+				return runner.getModelStateProvenance();
 			},
 			isIdle: () => {
 				runner.assertActive();

@@ -39,7 +39,12 @@ describe("AgentSessionRuntime characterization", () => {
 
 	async function createRuntimeForTest(
 		extensionFactory: ExtensionFactory,
-		options?: { cwd?: string; bootstrapModel?: boolean; bootstrapThinkingLevel?: boolean },
+		options?: {
+			cwd?: string;
+			bootstrapModel?: boolean;
+			bootstrapThinkingLevel?: boolean;
+			bootstrapModelStateOnly?: boolean;
+		},
 	) {
 		const tempDir =
 			options?.cwd ?? join(tmpdir(), `pi-runtime-suite-${Date.now()}-${Math.random().toString(36).slice(2)}`);
@@ -92,6 +97,9 @@ describe("AgentSessionRuntime characterization", () => {
 				...runtimeOptions,
 				cwd,
 			});
+			if (options?.bootstrapModelStateOnly && sessionManager.getBranch().length === 0) {
+				sessionManager.appendModelStateChange(faux.getModel().provider, "faux-1", "high", "bootstrap");
+			}
 			return {
 				...(await createAgentSessionFromServices({
 					services,
@@ -226,7 +234,13 @@ describe("AgentSessionRuntime characterization", () => {
 			});
 		});
 
-		expect(events).toEqual([{ type: "session_start", reason: "startup" }]);
+		expect(events).toEqual([
+			expect.objectContaining({
+				type: "session_start",
+				reason: "startup",
+				modelStateProvenance: expect.any(Object),
+			}),
+		]);
 		events.length = 0;
 
 		await runtime.session.prompt("hello");
@@ -242,7 +256,12 @@ describe("AgentSessionRuntime characterization", () => {
 		expect(events).toEqual([
 			{ type: "session_before_switch", reason: "new", targetSessionFile: undefined },
 			{ type: "session_shutdown", reason: "new", targetSessionFile: secondSessionFile },
-			{ type: "session_start", reason: "new", previousSessionFile: originalSessionFile },
+			expect.objectContaining({
+				type: "session_start",
+				reason: "new",
+				previousSessionFile: originalSessionFile,
+				modelStateProvenance: expect.any(Object),
+			}),
 		]);
 
 		events.length = 0;
@@ -253,7 +272,63 @@ describe("AgentSessionRuntime characterization", () => {
 		expect(events).toEqual([
 			{ type: "session_before_switch", reason: "resume", targetSessionFile: originalSessionFile },
 			{ type: "session_shutdown", reason: "resume", targetSessionFile: originalSessionFile },
-			{ type: "session_start", reason: "resume", previousSessionFile: secondSessionFile },
+			expect.objectContaining({
+				type: "session_start",
+				reason: "resume",
+				previousSessionFile: secondSessionFile,
+				modelStateProvenance: expect.any(Object),
+			}),
+		]);
+	});
+
+	it("reports fallback and restored model provenance through runtime replacement", async () => {
+		const starts: SessionStartEvent[] = [];
+		const { runtime } = await createRuntimeForTest(
+			(pi: ExtensionAPI) => {
+				pi.on("session_start", (event) => {
+					starts.push(event);
+				});
+			},
+			{ bootstrapModel: false },
+		);
+
+		expect(starts[0]?.modelStateProvenance).toEqual({
+			modelSource: "fallback",
+			thinkingSource: "settings",
+			explicitModel: false,
+			explicitThinking: false,
+		});
+		await runtime.session.prompt("persist a model");
+		const originalSessionFile = runtime.session.sessionFile;
+		await runtime.newSession();
+		await runtime.session.bindExtensions({});
+		await runtime.switchSession(originalSessionFile!);
+		await runtime.session.bindExtensions({});
+
+		expect(starts.at(-1)?.modelStateProvenance).toEqual({
+			modelSource: "session",
+			thinkingSource: "session",
+			explicitModel: false,
+			explicitThinking: false,
+		});
+	});
+
+	it("restores a model-state-only branch before checking message history", async () => {
+		const { runtime } = await createRuntimeForTest(() => {}, {
+			bootstrapModel: false,
+			bootstrapModelStateOnly: true,
+		});
+
+		expect(runtime.session.messages).toEqual([]);
+		expect(runtime.session.model?.id).toBe("faux-1");
+		expect(runtime.session.thinkingLevel).toBe("high");
+		expect(runtime.session.sessionManager.getBranch()).toEqual([
+			expect.objectContaining({
+				type: "model_state_change",
+				provider: "faux",
+				modelId: "faux-1",
+				thinkingLevel: "high",
+			}),
 		]);
 	});
 
@@ -323,7 +398,12 @@ describe("AgentSessionRuntime characterization", () => {
 		expect(events).toEqual([
 			{ type: "session_before_fork", entryId: userMessage.entryId, position: "before" },
 			{ type: "session_shutdown", reason: "fork", targetSessionFile: runtime.session.sessionFile },
-			{ type: "session_start", reason: "fork", previousSessionFile },
+			expect.objectContaining({
+				type: "session_start",
+				reason: "fork",
+				previousSessionFile,
+				modelStateProvenance: expect.any(Object),
+			}),
 		]);
 		const sessionFileName = parse(runtime.session.sessionFile!).name;
 		expect(sessionFileName.endsWith(`_${runtime.session.sessionId}`)).toBe(true);

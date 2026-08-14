@@ -20,6 +20,7 @@ export type {
 } from "./runner.ts";
 export { ExtensionRunner } from "./runner.ts";
 export type {
+	AcquireModelStateControlHandler,
 	AfterProviderResponseEvent,
 	AgentEndEvent,
 	AgentSettledEvent,
@@ -86,6 +87,9 @@ export type {
 	GetThinkingLevelHandler,
 	GrepToolCallEvent,
 	GrepToolResultEvent,
+	InitialModelSource,
+	InitialModelStateProvenance,
+	InitialThinkingSource,
 	InlineExtension,
 	// Events - Input
 	InputEvent,
@@ -105,6 +109,15 @@ export type {
 	MessageUpdateEvent,
 	ModelSelectEvent,
 	ModelSelectSource,
+	ModelStateChangeEvent,
+	ModelStateControlAcquisition,
+	ModelStateControlLease,
+	ModelStateControlOptions,
+	ModelStateControlReleaseResult,
+	ModelStateControlRequest,
+	ModelStateControlSnapshot,
+	ModelStateControlTransitionResult,
+	ModelStateOrigin,
 	ProjectTrustContext,
 	ProjectTrustEvent,
 	ProjectTrustEventDecision,

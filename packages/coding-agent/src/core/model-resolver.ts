@@ -66,6 +66,16 @@ export interface ScopedModel {
 	thinkingLevel?: ThinkingLevel;
 }
 
+export type InitialModelSource = "cli" | "sdk" | "session" | "scoped" | "settings" | "fallback";
+export type InitialThinkingSource = "cli" | "model-suffix" | "sdk" | "session" | "scoped" | "settings" | "clamped";
+
+export interface InitialModelStateProvenance {
+	readonly modelSource: InitialModelSource;
+	readonly thinkingSource: InitialThinkingSource;
+	readonly explicitModel: boolean;
+	readonly explicitThinking: boolean;
+}
+
 /**
  * Helper to check if a model ID looks like an alias (no date suffix)
  * Dates are typically in format: -20241022 or -20250929
@@ -608,6 +618,8 @@ export interface InitialModelResult {
 	model: Model<Api> | undefined;
 	thinkingLevel: ThinkingLevel;
 	fallbackMessage: string | undefined;
+	modelSource: InitialModelSource;
+	thinkingSource: InitialThinkingSource;
 }
 
 /**
@@ -654,7 +666,13 @@ export async function findInitialModel(options: {
 			process.exit(1);
 		}
 		if (resolved.model) {
-			return { model: resolved.model, thinkingLevel: DEFAULT_THINKING_LEVEL, fallbackMessage: undefined };
+			return {
+				model: resolved.model,
+				thinkingLevel: resolved.thinkingLevel ?? DEFAULT_THINKING_LEVEL,
+				fallbackMessage: undefined,
+				modelSource: "cli",
+				thinkingSource: resolved.thinkingLevel !== undefined ? "model-suffix" : "settings",
+			};
 		}
 	}
 
@@ -664,6 +682,8 @@ export async function findInitialModel(options: {
 			model: scopedModels[0].model,
 			thinkingLevel: scopedModels[0].thinkingLevel ?? defaultThinkingLevel ?? DEFAULT_THINKING_LEVEL,
 			fallbackMessage: undefined,
+			modelSource: "scoped",
+			thinkingSource: scopedModels[0].thinkingLevel !== undefined ? "scoped" : "settings",
 		};
 	}
 
@@ -675,7 +695,13 @@ export async function findInitialModel(options: {
 			if (defaultThinkingLevel) {
 				thinkingLevel = defaultThinkingLevel;
 			}
-			return { model, thinkingLevel, fallbackMessage: undefined };
+			return {
+				model,
+				thinkingLevel,
+				fallbackMessage: undefined,
+				modelSource: "settings",
+				thinkingSource: "settings",
+			};
 		}
 	}
 
@@ -688,16 +714,34 @@ export async function findInitialModel(options: {
 			const defaultId = defaultModelPerProvider[provider];
 			const match = availableModels.find((m) => m.provider === provider && m.id === defaultId);
 			if (match) {
-				return { model: match, thinkingLevel: DEFAULT_THINKING_LEVEL, fallbackMessage: undefined };
+				return {
+					model: match,
+					thinkingLevel: DEFAULT_THINKING_LEVEL,
+					fallbackMessage: undefined,
+					modelSource: "fallback",
+					thinkingSource: "settings",
+				};
 			}
 		}
 
 		// If no default found, use first available
-		return { model: availableModels[0], thinkingLevel: DEFAULT_THINKING_LEVEL, fallbackMessage: undefined };
+		return {
+			model: availableModels[0],
+			thinkingLevel: DEFAULT_THINKING_LEVEL,
+			fallbackMessage: undefined,
+			modelSource: "fallback",
+			thinkingSource: "settings",
+		};
 	}
 
 	// 5. No model found
-	return { model: undefined, thinkingLevel: DEFAULT_THINKING_LEVEL, fallbackMessage: undefined };
+	return {
+		model: undefined,
+		thinkingLevel: DEFAULT_THINKING_LEVEL,
+		fallbackMessage: undefined,
+		modelSource: "fallback",
+		thinkingSource: "settings",
+	};
 }
 
 /**

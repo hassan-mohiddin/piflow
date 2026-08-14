@@ -359,6 +359,7 @@ class TreeList implements Component {
 				entry.type === "label" ||
 				entry.type === "custom" ||
 				entry.type === "model_change" ||
+				entry.type === "model_state_change" ||
 				entry.type === "thinking_level_change" ||
 				entry.type === "session_info";
 
@@ -600,6 +601,9 @@ class TreeList implements Component {
 			case "model_change":
 				parts.push("model", entry.modelId);
 				break;
+			case "model_state_change":
+				parts.push("model", entry.provider, entry.modelId, "thinking", entry.thinkingLevel);
+				break;
 			case "thinking_level_change":
 				parts.push("thinking", entry.thinkingLevel);
 				break;
@@ -829,6 +833,9 @@ class TreeList implements Component {
 				break;
 			case "model_change":
 				result = theme.fg("dim", `[model: ${entry.modelId}]`);
+				break;
+			case "model_state_change":
+				result = theme.fg("dim", `[model: ${entry.provider}/${entry.modelId}, thinking: ${entry.thinkingLevel}]`);
 				break;
 			case "thinking_level_change":
 				result = theme.fg("dim", `[thinking: ${entry.thinkingLevel}]`);

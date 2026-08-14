@@ -145,6 +145,8 @@ export class ModelRuntime implements Models {
 		storedProviders: new Set(),
 		auth: new Map(),
 	};
+	private modelCatalogRevision = 0;
+	private readonly modelCatalogListeners = new Set<() => void>();
 	private availabilityRefreshSeq = 0;
 	private availabilityErrorSeq = 0;
 	private readonly providerAvailabilitySeq = new Map<string, number>();
@@ -274,12 +276,14 @@ export class ModelRuntime implements Models {
 	}
 
 	private updateModelSnapshot(): void {
+		this.modelCatalogRevision++;
 		const all = [...this.models.getModels()];
 		this.snapshot = {
 			...this.snapshot,
 			all,
 			available: all.filter((model) => this.snapshot.configuredProviders.has(model.provider)),
 		};
+		for (const listener of this.modelCatalogListeners) listener();
 	}
 
 	private async runAvailabilityRefresh(seq: number, errorSeq: number, signal: AbortSignal): Promise<void> {
@@ -395,6 +399,17 @@ export class ModelRuntime implements Models {
 
 	getModel(providerId: string, modelId: string): Model<Api> | undefined {
 		return this.models.getModel(providerId, modelId);
+	}
+
+	/** Monotonic revision for the composed model catalog. */
+	getModelCatalogRevision(): number {
+		return this.modelCatalogRevision;
+	}
+
+	/** Subscribe to composed catalog changes so sessions can reconcile through their transition boundary. */
+	onModelCatalogChange(listener: () => void): () => void {
+		this.modelCatalogListeners.add(listener);
+		return () => this.modelCatalogListeners.delete(listener);
 	}
 
 	async checkAuth(providerId: string, options?: AuthOperationOptions): Promise<AuthCheck | undefined> {

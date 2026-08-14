@@ -6,6 +6,7 @@ import { type Component, Container, type Focusable, type TUI } from "../../tui/s
 import { TuiMainScreen } from "../../tui/src/tui-main-screen.ts";
 import { VirtualTerminal } from "../../tui/test/virtual-terminal.ts";
 import type { AutocompleteProviderFactory } from "../src/core/extensions/types.ts";
+import { defaultModelPerProvider } from "../src/core/model-resolver.ts";
 import type { SourceInfo } from "../src/core/source-info.ts";
 import type { AuthSelectorProvider } from "../src/modes/interactive/components/oauth-selector.ts";
 import { InteractiveMode } from "../src/modes/interactive/interactive-mode.ts";
@@ -70,6 +71,51 @@ type ExtensionFixture = {
 	path: string;
 	sourceInfo?: SourceInfo;
 };
+
+describe("InteractiveMode provider authentication", () => {
+	test("uses the authentication-specific model origin for default selection", async () => {
+		const selectedModel = {
+			provider: "anthropic",
+			id: defaultModelPerProvider.anthropic,
+			api: "anthropic-messages",
+		};
+		const setModelFromInteractive = vi.fn().mockResolvedValue(undefined);
+		const setModelFromInteractiveAuthentication = vi.fn().mockResolvedValue(undefined);
+		const refresh = vi.fn().mockResolvedValue({ aborted: false, errors: new Map() });
+		const fakeThis: any = {
+			session: {
+				modelRuntime: {
+					getAvailableSnapshot: () => [selectedModel],
+					refresh,
+				},
+				setModelFromInteractive,
+				setModelFromInteractiveAuthentication,
+			},
+			updateAvailableProviderCount: vi.fn().mockResolvedValue(undefined),
+			footer: { invalidate: vi.fn() },
+			updateEditorBorderColor: vi.fn(),
+			showStatus: vi.fn(),
+			showError: vi.fn(),
+			showWarning: vi.fn(),
+			maybeWarnAboutAnthropicSubscriptionAuth: vi.fn(),
+			checkDaxnutsEasterEgg: vi.fn(),
+			ui: { requestRender: vi.fn() },
+		};
+		const unknownModel = { provider: "unknown", id: "unknown", api: "unknown" };
+
+		await (InteractiveMode as any).prototype.completeProviderAuthentication.call(
+			fakeThis,
+			"anthropic",
+			"Anthropic",
+			"api_key",
+			unknownModel,
+		);
+
+		expect(setModelFromInteractiveAuthentication).toHaveBeenCalledWith(selectedModel);
+		expect(setModelFromInteractive).not.toHaveBeenCalled();
+		await vi.waitFor(() => expect(refresh).toHaveBeenCalled());
+	});
+});
 
 describe("InteractiveMode.showStatus", () => {
 	beforeAll(() => {

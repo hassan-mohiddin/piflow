@@ -84,6 +84,7 @@ describe("ExtensionRunner", () => {
 		refreshTools: () => {},
 		getCommands: () => [],
 		setModel: async () => false,
+		acquireModelStateControl: async () => ({ status: "busy" }),
 		getThinkingLevel: () => "off",
 		setThinkingLevel: () => {},
 	};

@@ -226,6 +226,14 @@ Emitted when the user changes the thinking/reasoning level.
 {"type":"thinking_level_change","id":"e5f6g7h8","parentId":"d4e5f6g7","timestamp":"2024-12-03T14:06:00.000Z","thinkingLevel":"high"}
 ```
 
+### ModelStateChangeEntry
+
+Emitted for a session-only transition that changes the model and thinking level as one state change. Unlike the legacy `model_change` and `thinking_level_change` entries, it stores the complete pair so replay cannot observe a mixed model/thinking state. A bounded opaque `correlationId` may identify the prepared domain intent that led to the transition; it grants no authority.
+
+```json
+{"type":"model_state_change","id":"f6g7h8i9","parentId":"e5f6g7h8","timestamp":"2024-12-03T14:07:00.000Z","provider":"anthropic","modelId":"claude-opus","thinkingLevel":"max","correlationId":"routing-intent-1"}
+```
+
 ### CompactionEntry
 
 Created when context is compacted. Stores a summary of earlier messages.
@@ -379,6 +387,9 @@ for (const line of lines) {
     case "thinking_level_change":
       console.log(`[${entry.id}] Thinking: ${entry.thinkingLevel}`);
       break;
+    case "model_state_change":
+      console.log(`[${entry.id}] Model state: ${entry.provider}/${entry.modelId}, thinking: ${entry.thinkingLevel}`);
+      break;
   }
 }
 ```
@@ -407,8 +418,10 @@ Key methods for working with sessions programmatically.
 - `appendMessage(message)` - Add message
 - `appendThinkingLevelChange(level)` - Record thinking change
 - `appendModelChange(provider, modelId)` - Record model change
+- `appendModelStateChange(provider, modelId, thinkingLevel, correlationId?)` - Record a complete session-only model state
 - `appendCompaction(summary, firstKeptEntryId, tokensBefore, details?, fromHook?)` - Add compaction
 - `appendCustomEntry(customType, data?)` - Extension state (not in context)
+- `appendCustomEntryDurable(customType, data?)` - Persist extension state before publishing it in memory
 - `appendSessionInfo(name)` - Set session display name
 - `appendCustomMessageEntry(customType, content, display, details?)` - Extension message (in context)
 - `appendLabelChange(targetId, label)` - Set/clear label

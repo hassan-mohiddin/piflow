@@ -19,6 +19,7 @@ import type {
 	Agent,
 	AgentEvent,
 	AgentMessage,
+	AgentModelStateWriter,
 	AgentState,
 	AgentTool,
 	PrepareNextTurnContext,
@@ -78,6 +79,15 @@ import {
 	type MessageEndEvent,
 	type MessageStartEvent,
 	type MessageUpdateEvent,
+	type ModelStateChangeEvent,
+	type ModelStateControlAcquisition,
+	type ModelStateControlLease,
+	type ModelStateControlOptions,
+	type ModelStateControlReleaseResult,
+	type ModelStateControlRequest,
+	type ModelStateControlSnapshot,
+	type ModelStateControlTransitionResult,
+	type ModelStateOrigin,
 	type ReplacedSessionContext,
 	type SessionBeforeCompactResult,
 	type SessionBeforeTreeResult,
@@ -155,6 +165,7 @@ export type AgentSessionEvent =
 	| { type: "entry_appended"; entry: SessionEntry }
 	| { type: "session_info_changed"; name: string | undefined }
 	| { type: "thinking_level_changed"; level: ThinkingLevel }
+	| ModelStateChangeEvent
 	| {
 			type: "compaction_end";
 			reason: "manual" | "threshold" | "overflow";
@@ -184,6 +195,27 @@ export type AgentSessionEvent =
 
 /** Listener function for agent session events */
 export type AgentSessionEventListener = (event: AgentSessionEvent) => void;
+
+export class ModelStateControlError extends Error {
+	readonly owner: string;
+	readonly origin: ModelStateOrigin;
+	readonly requested: ModelStateControlSnapshot;
+	readonly current: ModelStateControlSnapshot;
+
+	constructor(
+		owner: string,
+		origin: ModelStateOrigin,
+		requested: ModelStateControlSnapshot,
+		current: ModelStateControlSnapshot,
+	) {
+		super(`model-state control is held by ${owner}`);
+		this.name = "ModelStateControlError";
+		this.owner = owner;
+		this.origin = origin;
+		this.requested = requested;
+		this.current = current;
+	}
+}
 
 // ============================================================================
 // Types
@@ -283,6 +315,39 @@ interface ToolDefinitionEntry {
 	sourceInfo: SourceInfo;
 }
 
+interface ActiveModelStateControlLease {
+	token: symbol;
+	label: string;
+	extensionPath: string;
+	status: "active" | "released" | "invalidated";
+	releasePromise?: Promise<ModelStateControlReleaseResult>;
+}
+
+class ModelCatalogChangedError extends Error {
+	constructor() {
+		super("model catalog changed during model-state transition");
+		this.name = "ModelCatalogChangedError";
+	}
+}
+
+function modelDescriptorsAreEqual(a: Model<any> | undefined, b: Model<any> | undefined): boolean {
+	if (!modelsAreEqual(a, b) || !a || !b) return false;
+	return (
+		a.name === b.name &&
+		a.api === b.api &&
+		a.baseUrl === b.baseUrl &&
+		a.reasoning === b.reasoning &&
+		a.contextWindow === b.contextWindow &&
+		a.maxTokens === b.maxTokens &&
+		JSON.stringify(a.thinkingLevelMap) === JSON.stringify(b.thinkingLevelMap) &&
+		JSON.stringify(a.input) === JSON.stringify(b.input) &&
+		JSON.stringify(a.cost) === JSON.stringify(b.cost) &&
+		JSON.stringify(a.samplingParams) === JSON.stringify(b.samplingParams) &&
+		JSON.stringify(a.headers) === JSON.stringify(b.headers) &&
+		JSON.stringify(a.compat) === JSON.stringify(b.compat)
+	);
+}
+
 function estimateMessagesTokens(messages: AgentMessage[]): number {
 	let tokens = 0;
 	for (const message of messages) {
@@ -324,6 +389,8 @@ export class AgentSession {
 	private _pendingNextTurnMessages: CustomMessage[] = [];
 
 	// Compaction state
+	// Separate from isCompacting: compact() must wait for an active run without waiting on its own start reservation.
+	private _manualCompactionStartsPending = 0;
 	private _compactionAbortController: AbortController | undefined = undefined;
 	private _autoCompactionAbortController: AbortController | undefined = undefined;
 	private _overflowRecoveryAttempted = false;
@@ -362,6 +429,14 @@ export class AgentSession {
 	private _extensionErrorUnsubscriber?: () => void;
 
 	private _modelRuntime: ModelRuntime;
+	private _writeModelState: AgentModelStateWriter;
+	private _modelStateControlLease: ActiveModelStateControlLease | undefined;
+	private _modelStateTransitionQueue: Promise<void> = Promise.resolve();
+	private _modelStateTransitionBusy = false;
+	private _modelCatalogRevision = 0;
+	private _modelCatalogReconciliationPending = false;
+	private _modelCatalogReconciliationQueued = false;
+	private _modelCatalogUnsubscribe?: () => void;
 
 	// Tool registry for extension getTools/setTools
 	private _toolRegistry: Map<string, AgentTool> = new Map();
@@ -383,6 +458,14 @@ export class AgentSession {
 		this._customTools = config.customTools ?? [];
 		this._cwd = config.cwd;
 		this._modelRuntime = config.modelRuntime;
+		this._modelCatalogRevision = this._modelRuntime.getModelCatalogRevision();
+		this._modelCatalogUnsubscribe = this._modelRuntime.onModelCatalogChange(() => {
+			this._refreshCurrentModelFromRegistry();
+		});
+		this._writeModelState = this.agent.configureModelStateGuard({
+			assertCanWriteModelState: (model, thinkingLevel) =>
+				this._assertModelStateMutationAllowed({ kind: "sdk", action: "direct-state" }, { model, thinkingLevel }),
+		});
 		this._extensionRunnerRef = config.extensionRunnerRef;
 		this._initialActiveToolNames = config.initialActiveToolNames;
 		this._allowedToolNames = config.allowedToolNames ? new Set(config.allowedToolNames) : undefined;
@@ -847,6 +930,9 @@ export class AgentSession {
 			// Dispose must succeed even if an abort hook throws.
 		}
 
+		this._invalidateModelStateControlLease();
+		this._modelCatalogUnsubscribe?.();
+		this._modelCatalogUnsubscribe = undefined;
 		this._extensionRunner.invalidate(
 			"This extension ctx is stale after session replacement or reload. Do not use a captured pi or command ctx after ctx.newSession(), ctx.fork(), ctx.switchSession(), or ctx.reload(). For newSession, fork, and switchSession, move post-replacement work into withSession and use the ctx passed to withSession. For reload, do not use the old ctx after await ctx.reload().",
 		);
@@ -881,7 +967,7 @@ export class AgentSession {
 
 	/** Whether the session has no active agent run, retry, auto-compaction, or queued continuation. */
 	get isIdle(): boolean {
-		return !this._isAgentRunActive;
+		return !this._isAgentRunActive && !this.isCompacting;
 	}
 
 	/** Current effective system prompt (includes any per-turn extension modifications) */
@@ -1569,7 +1655,7 @@ export class AgentSession {
 		previousModel: Model<any> | undefined,
 		source: "set" | "cycle" | "restore",
 	): Promise<void> {
-		if (modelsAreEqual(previousModel, nextModel)) return;
+		if (modelDescriptorsAreEqual(previousModel, nextModel)) return;
 		await this._extensionRunner.emit({
 			type: "model_select",
 			model: nextModel,
@@ -1578,25 +1664,420 @@ export class AgentSession {
 		});
 	}
 
+	private _emitModelStateChange(
+		previous: ModelStateControlSnapshot,
+		current: ModelStateControlSnapshot,
+		origin: ModelStateOrigin,
+	): void {
+		const event = { type: "model_state_change" as const, previous, current, origin };
+		this._emit(event);
+		void this._extensionRunner.emit(event);
+	}
+
+	private _enqueueModelStateTransition<T>(operation: () => Promise<T>): Promise<T> {
+		this._modelStateTransitionBusy = true;
+		const next = this._modelStateTransitionQueue.then(operation, operation);
+		const tail = next.then(
+			() => undefined,
+			() => undefined,
+		);
+		this._modelStateTransitionQueue = tail;
+		void next.then(
+			() => {
+				if (this._modelStateTransitionQueue === tail) this._modelStateTransitionBusy = false;
+			},
+			() => {
+				if (this._modelStateTransitionQueue === tail) this._modelStateTransitionBusy = false;
+			},
+		);
+		return next;
+	}
+
+	private _getModelStateSnapshot(): ModelStateControlSnapshot {
+		return { model: this.model, thinkingLevel: this.thinkingLevel };
+	}
+
+	private _assertModelStateMutationAllowed(
+		origin: ModelStateOrigin = { kind: "sdk", action: "direct-state" },
+		requested: ModelStateControlSnapshot = this._getModelStateSnapshot(),
+	): void {
+		const lease = this._modelStateControlLease;
+		if (lease?.status === "active") {
+			throw new ModelStateControlError(lease.label, origin, requested, this._getModelStateSnapshot());
+		}
+	}
+
+	private _isActiveModelStateControlLease(lease: ActiveModelStateControlLease): boolean {
+		const activeLease = this._modelStateControlLease;
+		return (
+			activeLease?.token === lease.token &&
+			activeLease.extensionPath === lease.extensionPath &&
+			lease.status === "active"
+		);
+	}
+
+	private _staleModelStateControlError(lease: ActiveModelStateControlLease): Error {
+		const state = lease.status === "invalidated" ? "invalidated" : "released";
+		return new Error(`Model-state control lease is stale after it was ${state}`);
+	}
+
+	private _setModelStateWithLease(
+		lease: ActiveModelStateControlLease,
+		request: ModelStateControlRequest,
+	): Promise<ModelStateControlTransitionResult> {
+		return this._enqueueModelStateTransition(async () => {
+			if (!this._isActiveModelStateControlLease(lease)) {
+				throw this._staleModelStateControlError(lease);
+			}
+
+			const previous = this._getModelStateSnapshot();
+			const origin: ModelStateOrigin = { kind: "extension", extensionPath: lease.extensionPath };
+			for (let attempt = 0; attempt < 3; attempt++) {
+				if (!this._isActiveModelStateControlLease(lease)) {
+					throw this._staleModelStateControlError(lease);
+				}
+				const targetModel = this._modelRuntime.getModel(request.provider, request.modelId);
+				if (!targetModel) {
+					return {
+						status: "rejected",
+						current: previous,
+						origin,
+						error: `Model ${request.provider}/${request.modelId} is unavailable`,
+					};
+				}
+
+				const effectiveLevel = clampThinkingLevel(targetModel, request.thinkingLevel) as ThinkingLevel;
+				try {
+					await this._setModelForSession(
+						targetModel,
+						effectiveLevel,
+						request.correlationId,
+						() => {
+							if (!this._isActiveModelStateControlLease(lease)) {
+								throw this._staleModelStateControlError(lease);
+							}
+							if (
+								!modelDescriptorsAreEqual(
+									this._modelRuntime.getModel(request.provider, request.modelId),
+									targetModel,
+								)
+							) {
+								throw new ModelCatalogChangedError();
+							}
+						},
+						origin,
+					);
+				} catch (error) {
+					if (!this._isActiveModelStateControlLease(lease)) {
+						throw this._staleModelStateControlError(lease);
+					}
+					if (error instanceof ModelCatalogChangedError) continue;
+					return {
+						status: "rejected",
+						current: this._getModelStateSnapshot(),
+						origin,
+						error: error instanceof Error ? error.message : String(error),
+					};
+				}
+
+				const latestTarget = this._modelRuntime.getModel(request.provider, request.modelId);
+				if (!modelDescriptorsAreEqual(latestTarget, targetModel)) {
+					this._modelCatalogReconciliationPending = true;
+					this._modelCatalogRevision = this._modelRuntime.getModelCatalogRevision();
+					continue;
+				}
+				this._modelCatalogRevision = this._modelRuntime.getModelCatalogRevision();
+				this._modelCatalogReconciliationPending = false;
+				const current = this._getModelStateSnapshot();
+				return {
+					status:
+						modelDescriptorsAreEqual(previous.model, current.model) &&
+						previous.thinkingLevel === current.thinkingLevel
+							? "unchanged"
+							: "applied",
+					previous,
+					current,
+					origin,
+				};
+			}
+
+			return {
+				status: "rejected",
+				current: this._getModelStateSnapshot(),
+				origin,
+				error: "Model catalog changed repeatedly during transition",
+			};
+		});
+	}
+
+	private async _reconcileModelStateControlLease(
+		lease: ActiveModelStateControlLease,
+	): Promise<ModelStateControlReleaseResult> {
+		if (!this._isActiveModelStateControlLease(lease)) {
+			throw this._staleModelStateControlError(lease);
+		}
+
+		const previous = this._getModelStateSnapshot();
+		const currentModel = previous.model;
+		const catalogRevision = this._modelRuntime.getModelCatalogRevision();
+		if (!this._modelCatalogReconciliationPending && catalogRevision === this._modelCatalogRevision) {
+			return { status: "unchanged", current: previous };
+		}
+		if (!currentModel) {
+			this._modelCatalogRevision = catalogRevision;
+			this._modelCatalogReconciliationPending = true;
+			return { status: "unavailable", current: previous, error: "No active model to reconcile" };
+		}
+
+		for (let attempt = 0; attempt < 3; attempt++) {
+			if (!this._isActiveModelStateControlLease(lease)) {
+				throw this._staleModelStateControlError(lease);
+			}
+			const attemptRevision = this._modelRuntime.getModelCatalogRevision();
+			const refreshedModel = this._modelRuntime.getModel(currentModel.provider, currentModel.id);
+			this._modelCatalogRevision = attemptRevision;
+			if (!refreshedModel) {
+				this._modelCatalogReconciliationPending = true;
+				return {
+					status: "unavailable",
+					current: this._getModelStateSnapshot(),
+					error: `Model ${currentModel.provider}/${currentModel.id} is unavailable`,
+				};
+			}
+			if (modelDescriptorsAreEqual(refreshedModel, this.model)) {
+				this._modelCatalogReconciliationPending = false;
+				return { status: "unchanged", current: this._getModelStateSnapshot() };
+			}
+
+			try {
+				await this._setModelForSession(
+					refreshedModel,
+					this.thinkingLevel,
+					undefined,
+					() => {
+						if (!this._isActiveModelStateControlLease(lease)) {
+							throw this._staleModelStateControlError(lease);
+						}
+						if (
+							!modelDescriptorsAreEqual(
+								this._modelRuntime.getModel(currentModel.provider, currentModel.id),
+								refreshedModel,
+							)
+						) {
+							throw new ModelCatalogChangedError();
+						}
+					},
+					{ kind: "extension", extensionPath: lease.extensionPath },
+				);
+			} catch (error) {
+				if (!this._isActiveModelStateControlLease(lease)) {
+					throw this._staleModelStateControlError(lease);
+				}
+				if (error instanceof ModelCatalogChangedError) continue;
+				this._modelCatalogReconciliationPending = true;
+				return {
+					status: "rejected",
+					current: this._getModelStateSnapshot(),
+					error: error instanceof Error ? error.message : String(error),
+				};
+			}
+
+			const latestModel = this._modelRuntime.getModel(currentModel.provider, currentModel.id);
+			if (!modelDescriptorsAreEqual(latestModel, refreshedModel)) {
+				this._modelCatalogReconciliationPending = true;
+				this._modelCatalogRevision = this._modelRuntime.getModelCatalogRevision();
+				continue;
+			}
+			this._modelCatalogRevision = this._modelRuntime.getModelCatalogRevision();
+			this._modelCatalogReconciliationPending = false;
+			return {
+				status: "applied",
+				previous,
+				current: this._getModelStateSnapshot(),
+			};
+		}
+
+		this._modelCatalogReconciliationPending = true;
+		return {
+			status: "rejected",
+			current: this._getModelStateSnapshot(),
+			error: "Model catalog changed repeatedly during reconciliation",
+		};
+	}
+
+	private _releaseModelStateControlLease(
+		lease: ActiveModelStateControlLease,
+	): Promise<ModelStateControlReleaseResult> {
+		if (lease.status === "released") {
+			return Promise.resolve({ status: "unchanged", current: this._getModelStateSnapshot() });
+		}
+		if (lease.releasePromise) return lease.releasePromise;
+		lease.releasePromise = this._enqueueModelStateTransition(async () => {
+			if (!this._isActiveModelStateControlLease(lease)) {
+				throw this._staleModelStateControlError(lease);
+			}
+			try {
+				return await this._reconcileModelStateControlLease(lease);
+			} finally {
+				if (this._isActiveModelStateControlLease(lease)) {
+					lease.status = "released";
+					this._modelStateControlLease = undefined;
+				}
+			}
+		});
+		return lease.releasePromise;
+	}
+
+	private _invalidateModelStateControlLease(): void {
+		if (this._modelStateControlLease?.status === "active") {
+			this._modelStateControlLease.status = "invalidated";
+			this._modelStateControlLease = undefined;
+		}
+	}
+
+	async acquireModelStateControl(
+		options: ModelStateControlOptions,
+		extensionPath: string,
+	): Promise<ModelStateControlAcquisition> {
+		if (this._modelStateControlLease?.status === "active") {
+			return { status: "conflict", owner: this._modelStateControlLease.label };
+		}
+		if (this._modelStateTransitionBusy || this._manualCompactionStartsPending > 0 || !this.isIdle) {
+			return { status: "busy" };
+		}
+
+		const lease: ActiveModelStateControlLease = {
+			token: Symbol("model-state-control"),
+			label: options.label,
+			extensionPath,
+			status: "active",
+		};
+		this._modelStateControlLease = lease;
+
+		const capability: ModelStateControlLease = {
+			setState: (request) => this._setModelStateWithLease(lease, request),
+			release: () => this._releaseModelStateControlLease(lease),
+		};
+		return { status: "acquired", lease: capability };
+	}
+
 	/**
 	 * Set model directly.
 	 * Validates that auth is configured, saves to session and settings.
 	 * @throws Error if no auth is configured for the model
 	 */
 	async setModel(model: Model<any>): Promise<void> {
-		if (!(await this._modelRuntime.checkAuth(model.provider))) {
-			throw new Error(`No API key for ${model.provider}/${model.id}`);
-		}
+		return this._setModelFromOrigin(model, { kind: "sdk", action: "session-api" });
+	}
 
+	async setModelFromInteractive(model: Model<any>): Promise<void> {
+		return this._setModelFromOrigin(model, { kind: "interactive", action: "set" });
+	}
+
+	async setModelFromInteractiveAuthentication(model: Model<any>): Promise<void> {
+		return this._setModelFromOrigin(model, { kind: "interactive", action: "authenticate" });
+	}
+
+	async setModelFromRpc(model: Model<any>): Promise<void> {
+		return this._setModelFromOrigin(model, { kind: "rpc", action: "set" });
+	}
+
+	async setModelFromRemote(model: Model<any>): Promise<void> {
+		return this._setModelFromOrigin(model, { kind: "remote", action: "set" });
+	}
+
+	private _setModelFromOrigin(model: Model<any>, origin: ModelStateOrigin): Promise<void> {
+		this._assertModelStateMutationAllowed(origin, { model, thinkingLevel: this.thinkingLevel });
+		return this._enqueueModelStateTransition(async () => {
+			this._assertModelStateMutationAllowed(origin, { model, thinkingLevel: this.thinkingLevel });
+			if (!(await this._modelRuntime.checkAuth(model.provider))) {
+				throw new Error(`No API key for ${model.provider}/${model.id}`);
+			}
+			this._assertModelStateMutationAllowed(origin, { model, thinkingLevel: this.thinkingLevel });
+			return this._setModelLegacy(model, origin);
+		});
+	}
+
+	private async _setModelLegacy(model: Model<any>, origin: ModelStateOrigin): Promise<void> {
 		const previousModel = this.model;
+		const previousLevel = this.thinkingLevel;
 		const thinkingLevel = this._getThinkingLevelForModelSwitch();
 		this.agent.state.model = model;
 		this.sessionManager.appendModelChange(model.provider, model.id);
 		this.settingsManager.setDefaultModelAndProvider(model.provider, model.id);
 
-		// Re-clamp thinking level for new model's capabilities
-		this.setThinkingLevel(thinkingLevel);
+		// Re-clamp thinking level for new model's capabilities without emitting a second pair event.
+		this._setThinkingLevelInternal(thinkingLevel, origin, false, false);
+		this._emitModelStateChange(
+			{ model: previousModel, thinkingLevel: previousLevel },
+			{ model: this.model, thinkingLevel: this.thinkingLevel },
+			origin,
+		);
+		if (this.thinkingLevel !== previousLevel) this._emitThinkingLevelCompatibility(this.thinkingLevel, previousLevel);
+		await this._emitModelSelect(model, previousModel, "set");
+	}
 
+	/**
+	 * Set a complete model and thinking-level pair for this session without updating global defaults.
+	 * The session entry is persisted before either in-memory field is published. A correlation ID also
+	 * records an unchanged pair so a caller can establish a durable success boundary.
+	 */
+	async setModelForSession(model: Model<any>, thinkingLevel?: ThinkingLevel, correlationId?: string): Promise<void> {
+		const origin: ModelStateOrigin = { kind: "sdk", action: "session-api" };
+		this._assertModelStateMutationAllowed(origin, {
+			model,
+			thinkingLevel: thinkingLevel ?? this.thinkingLevel,
+		});
+		return this._enqueueModelStateTransition(() => {
+			this._assertModelStateMutationAllowed(origin, {
+				model,
+				thinkingLevel: thinkingLevel ?? this.thinkingLevel,
+			});
+			return this._setModelForSession(model, thinkingLevel, correlationId, undefined, origin);
+		});
+	}
+
+	private async _setModelForSession(
+		model: Model<any>,
+		thinkingLevel?: ThinkingLevel,
+		correlationId?: string,
+		beforePublish?: () => void,
+		origin: ModelStateOrigin = { kind: "sdk", action: "session-api" },
+	): Promise<void> {
+		if (!(await this._modelRuntime.checkAuth(model.provider))) {
+			throw new Error(`No API key for ${model.provider}/${model.id}`);
+		}
+		beforePublish?.();
+
+		const previousModel = this.model;
+		const previousLevel = this.thinkingLevel;
+		const requestedLevel = this._getThinkingLevelForModelSwitch(thinkingLevel);
+		const effectiveLevel = clampThinkingLevel(model, requestedLevel) as ThinkingLevel;
+		if (modelDescriptorsAreEqual(previousModel, model) && effectiveLevel === previousLevel) {
+			if (correlationId !== undefined) {
+				this.sessionManager.appendModelStateChange(model.provider, model.id, effectiveLevel, correlationId);
+			}
+			this._emitModelStateChange(
+				{ model: previousModel, thinkingLevel: previousLevel },
+				{ model: previousModel, thinkingLevel: previousLevel },
+				origin,
+			);
+			return;
+		}
+
+		this.sessionManager.appendModelStateChange(model.provider, model.id, effectiveLevel, correlationId);
+		this._writeModelState(model, effectiveLevel);
+		const current = { model: this.model, thinkingLevel: this.thinkingLevel };
+		this._emitModelStateChange({ model: previousModel, thinkingLevel: previousLevel }, current, origin);
+
+		if (effectiveLevel !== previousLevel) {
+			this._emit({ type: "thinking_level_changed", level: effectiveLevel });
+			void this._extensionRunner.emit({
+				type: "thinking_level_select",
+				level: effectiveLevel,
+				previousLevel,
+			});
+		}
 		await this._emitModelSelect(model, previousModel, "set");
 	}
 
@@ -1607,13 +2088,41 @@ export class AgentSession {
 	 * @returns The new model info, or undefined if only one model available
 	 */
 	async cycleModel(direction: "forward" | "backward" = "forward"): Promise<ModelCycleResult | undefined> {
-		if (this._scopedModels.length > 0) {
-			return this._cycleScopedModel(direction);
-		}
-		return this._cycleAvailableModel(direction);
+		return this._cycleModelFromOrigin(direction, { kind: "sdk", action: "session-api" });
 	}
 
-	private async _cycleScopedModel(direction: "forward" | "backward"): Promise<ModelCycleResult | undefined> {
+	async cycleModelFromInteractive(
+		direction: "forward" | "backward" = "forward",
+	): Promise<ModelCycleResult | undefined> {
+		return this._cycleModelFromOrigin(direction, { kind: "interactive", action: "cycle" });
+	}
+
+	async cycleModelFromRpc(direction: "forward" | "backward" = "forward"): Promise<ModelCycleResult | undefined> {
+		return this._cycleModelFromOrigin(direction, { kind: "rpc", action: "cycle" });
+	}
+
+	async cycleModelFromRemote(direction: "forward" | "backward" = "forward"): Promise<ModelCycleResult | undefined> {
+		return this._cycleModelFromOrigin(direction, { kind: "remote", action: "cycle" });
+	}
+
+	private _cycleModelFromOrigin(
+		direction: "forward" | "backward",
+		origin: ModelStateOrigin,
+	): Promise<ModelCycleResult | undefined> {
+		this._assertModelStateMutationAllowed(origin);
+		return this._enqueueModelStateTransition(async () => {
+			this._assertModelStateMutationAllowed(origin);
+			if (this._scopedModels.length > 0) {
+				return this._cycleScopedModel(direction, origin);
+			}
+			return this._cycleAvailableModel(direction, origin);
+		});
+	}
+
+	private async _cycleScopedModel(
+		direction: "forward" | "backward",
+		origin: ModelStateOrigin,
+	): Promise<ModelCycleResult | undefined> {
 		const availableIds = new Set(
 			this._modelRuntime.getAvailableSnapshot().map((model) => `${model.provider}\0${model.id}`),
 		);
@@ -1623,6 +2132,7 @@ export class AgentSession {
 		if (scopedModels.length <= 1) return undefined;
 
 		const currentModel = this.model;
+		const previousLevel = this.thinkingLevel;
 		let currentIndex = scopedModels.findIndex((sm) => modelsAreEqual(sm.model, currentModel));
 
 		if (currentIndex === -1) currentIndex = 0;
@@ -1631,27 +2141,31 @@ export class AgentSession {
 		const next = scopedModels[nextIndex];
 		const thinkingLevel = this._getThinkingLevelForModelSwitch(next.thinkingLevel);
 
-		// Apply model
 		this.agent.state.model = next.model;
 		this.sessionManager.appendModelChange(next.model.provider, next.model.id);
 		this.settingsManager.setDefaultModelAndProvider(next.model.provider, next.model.id);
-
-		// Apply thinking level.
-		// - Explicit scoped model thinking level overrides current session level
-		// - Undefined scoped model thinking level inherits the current session preference
-		// setThinkingLevel clamps to model capabilities.
-		this.setThinkingLevel(thinkingLevel);
+		this._setThinkingLevelInternal(thinkingLevel, origin, false, false);
+		this._emitModelStateChange(
+			{ model: currentModel, thinkingLevel: previousLevel },
+			{ model: this.model, thinkingLevel: this.thinkingLevel },
+			origin,
+		);
+		if (this.thinkingLevel !== previousLevel) this._emitThinkingLevelCompatibility(this.thinkingLevel, previousLevel);
 
 		await this._emitModelSelect(next.model, currentModel, "cycle");
 
 		return { model: next.model, thinkingLevel: this.thinkingLevel, isScoped: true };
 	}
 
-	private async _cycleAvailableModel(direction: "forward" | "backward"): Promise<ModelCycleResult | undefined> {
+	private async _cycleAvailableModel(
+		direction: "forward" | "backward",
+		origin: ModelStateOrigin,
+	): Promise<ModelCycleResult | undefined> {
 		const availableModels = this._modelRuntime.getAvailableSnapshot();
 		if (availableModels.length <= 1) return undefined;
 
 		const currentModel = this.model;
+		const previousLevel = this.thinkingLevel;
 		let currentIndex = availableModels.findIndex((m) => modelsAreEqual(m, currentModel));
 
 		if (currentIndex === -1) currentIndex = 0;
@@ -1663,9 +2177,13 @@ export class AgentSession {
 		this.agent.state.model = nextModel;
 		this.sessionManager.appendModelChange(nextModel.provider, nextModel.id);
 		this.settingsManager.setDefaultModelAndProvider(nextModel.provider, nextModel.id);
-
-		// Re-clamp thinking level for new model's capabilities
-		this.setThinkingLevel(thinkingLevel);
+		this._setThinkingLevelInternal(thinkingLevel, origin, false, false);
+		this._emitModelStateChange(
+			{ model: currentModel, thinkingLevel: previousLevel },
+			{ model: this.model, thinkingLevel: this.thinkingLevel },
+			origin,
+		);
+		if (this.thinkingLevel !== previousLevel) this._emitThinkingLevelCompatibility(this.thinkingLevel, previousLevel);
 
 		await this._emitModelSelect(nextModel, currentModel, "cycle");
 
@@ -1682,11 +2200,38 @@ export class AgentSession {
 	 * Saves to session and settings only if the level actually changes.
 	 */
 	setThinkingLevel(level: ThinkingLevel): void {
+		this._setThinkingLevelFromOrigin(level, { kind: "sdk", action: "session-api" });
+	}
+
+	setThinkingLevelFromInteractive(level: ThinkingLevel): void {
+		this._setThinkingLevelFromOrigin(level, { kind: "interactive", action: "set" });
+	}
+
+	setThinkingLevelFromRpc(level: ThinkingLevel): void {
+		this._setThinkingLevelFromOrigin(level, { kind: "rpc", action: "set" });
+	}
+
+	setThinkingLevelFromRemote(level: ThinkingLevel): void {
+		this._setThinkingLevelFromOrigin(level, { kind: "remote", action: "set" });
+	}
+
+	private _setThinkingLevelFromOrigin(level: ThinkingLevel, origin: ModelStateOrigin): void {
+		this._assertModelStateMutationAllowed(origin, { model: this.model, thinkingLevel: level });
+		this._setThinkingLevelInternal(level, origin, true);
+	}
+
+	private _setThinkingLevelInternal(
+		level: ThinkingLevel,
+		origin: ModelStateOrigin,
+		emitModelStateChange: boolean,
+		emitCompatibility = true,
+	): void {
 		const availableLevels = this.getAvailableThinkingLevels();
 		const effectiveLevel = availableLevels.includes(level) ? level : this._clampThinkingLevel(level, availableLevels);
 
 		// Only persist if actually changing
 		const previousLevel = this.agent.state.thinkingLevel;
+		const previousModel = this.model;
 		const isChanging = effectiveLevel !== previousLevel;
 
 		this.agent.state.thinkingLevel = effectiveLevel;
@@ -1696,13 +2241,24 @@ export class AgentSession {
 			if (this.supportsThinking() || effectiveLevel !== "off") {
 				this.settingsManager.setDefaultThinkingLevel(effectiveLevel);
 			}
-			this._emit({ type: "thinking_level_changed", level: effectiveLevel });
-			void this._extensionRunner.emit({
-				type: "thinking_level_select",
-				level: effectiveLevel,
-				previousLevel,
-			});
 		}
+		if (emitModelStateChange && isChanging) {
+			this._emitModelStateChange(
+				{ model: previousModel, thinkingLevel: previousLevel },
+				{ model: this.model, thinkingLevel: effectiveLevel },
+				origin,
+			);
+		}
+		if (isChanging && emitCompatibility) this._emitThinkingLevelCompatibility(effectiveLevel, previousLevel);
+	}
+
+	private _emitThinkingLevelCompatibility(level: ThinkingLevel, previousLevel: ThinkingLevel): void {
+		this._emit({ type: "thinking_level_changed", level });
+		void this._extensionRunner.emit({
+			type: "thinking_level_select",
+			level,
+			previousLevel,
+		});
 	}
 
 	/**
@@ -1710,6 +2266,23 @@ export class AgentSession {
 	 * @returns New level, or undefined if model doesn't support thinking
 	 */
 	cycleThinkingLevel(): ThinkingLevel | undefined {
+		return this._cycleThinkingLevelFromOrigin({ kind: "sdk", action: "session-api" });
+	}
+
+	cycleThinkingLevelFromInteractive(): ThinkingLevel | undefined {
+		return this._cycleThinkingLevelFromOrigin({ kind: "interactive", action: "cycle" });
+	}
+
+	cycleThinkingLevelFromRpc(): ThinkingLevel | undefined {
+		return this._cycleThinkingLevelFromOrigin({ kind: "rpc", action: "cycle" });
+	}
+
+	cycleThinkingLevelFromRemote(): ThinkingLevel | undefined {
+		return this._cycleThinkingLevelFromOrigin({ kind: "remote", action: "cycle" });
+	}
+
+	private _cycleThinkingLevelFromOrigin(origin: ModelStateOrigin): ThinkingLevel | undefined {
+		this._assertModelStateMutationAllowed(origin);
 		if (!this.supportsThinking()) return undefined;
 
 		const levels = this.getAvailableThinkingLevels();
@@ -1717,7 +2290,7 @@ export class AgentSession {
 		const nextIndex = (currentIndex + 1) % levels.length;
 		const nextLevel = levels[nextIndex];
 
-		this.setThinkingLevel(nextLevel);
+		this._setThinkingLevelInternal(nextLevel, origin, true);
 		return nextLevel;
 	}
 
@@ -1788,8 +2361,13 @@ export class AgentSession {
 	 * @param customInstructions Optional instructions for the compaction summary
 	 */
 	async compact(customInstructions?: string): Promise<CompactionResult> {
-		await this.abort();
-		this._compactionAbortController = new AbortController();
+		this._manualCompactionStartsPending++;
+		try {
+			await this.abort();
+			this._compactionAbortController = new AbortController();
+		} finally {
+			this._manualCompactionStartsPending--;
+		}
 		this._emit({ type: "compaction_start", reason: "manual" });
 
 		try {
@@ -2323,17 +2901,85 @@ export class AgentSession {
 	}
 
 	private _refreshCurrentModelFromRegistry(): void {
+		if (!this.model) return;
+
+		const catalogRevision = this._modelRuntime.getModelCatalogRevision();
+		if (this._modelStateControlLease?.status === "active") {
+			this._modelCatalogReconciliationPending =
+				this._modelCatalogReconciliationPending || catalogRevision !== this._modelCatalogRevision;
+			this._modelCatalogRevision = catalogRevision;
+			return;
+		}
+		if (catalogRevision === this._modelCatalogRevision && !this._modelCatalogReconciliationPending) return;
+		if (this._modelCatalogReconciliationQueued) return;
+
+		this._modelCatalogReconciliationQueued = true;
+		void this._enqueueModelStateTransition(async () => {
+			try {
+				await this._reconcileCurrentModelFromRegistry();
+			} finally {
+				this._modelCatalogReconciliationQueued = false;
+			}
+		}).catch(() => {
+			this._modelCatalogReconciliationPending = true;
+		});
+	}
+
+	private async _reconcileCurrentModelFromRegistry(): Promise<void> {
+		if (this._modelStateControlLease?.status === "active") {
+			this._modelCatalogReconciliationPending = true;
+			return;
+		}
+
 		const currentModel = this.model;
-		if (!currentModel) {
+		if (!currentModel) return;
+
+		for (let attempt = 0; attempt < 3; attempt++) {
+			const catalogRevision = this._modelRuntime.getModelCatalogRevision();
+			const refreshedModel = this._modelRuntime.getModel(currentModel.provider, currentModel.id);
+			this._modelCatalogRevision = catalogRevision;
+			if (!refreshedModel) {
+				this._modelCatalogReconciliationPending = true;
+				return;
+			}
+			if (modelDescriptorsAreEqual(refreshedModel, this.model)) {
+				this._modelCatalogReconciliationPending = false;
+				return;
+			}
+
+			const effectiveLevel = clampThinkingLevel(refreshedModel, this.thinkingLevel) as ThinkingLevel;
+			try {
+				await this._setModelForSession(
+					refreshedModel,
+					effectiveLevel,
+					undefined,
+					() => {
+						if (this._modelStateControlLease?.status === "active") {
+							throw new ModelCatalogChangedError();
+						}
+						if (
+							!modelDescriptorsAreEqual(
+								this._modelRuntime.getModel(currentModel.provider, currentModel.id),
+								refreshedModel,
+							)
+						) {
+							throw new ModelCatalogChangedError();
+						}
+					},
+					{ kind: "session", action: "registry-refresh" },
+				);
+			} catch (error) {
+				if (error instanceof ModelCatalogChangedError) continue;
+				this._modelCatalogReconciliationPending = true;
+				return;
+			}
+
+			this._modelCatalogRevision = this._modelRuntime.getModelCatalogRevision();
+			this._modelCatalogReconciliationPending = false;
 			return;
 		}
 
-		const refreshedModel = this._modelRuntime.getModel(currentModel.provider, currentModel.id);
-		if (!refreshedModel || refreshedModel === currentModel) {
-			return;
-		}
-
-		this.agent.state.model = refreshedModel;
+		this._modelCatalogReconciliationPending = true;
 	}
 
 	private _bindExtensionCore(runner: ExtensionRunner): void {
@@ -2403,17 +3049,22 @@ export class AgentSession {
 				setActiveTools: (toolNames) => this.setActiveToolsByName(toolNames),
 				refreshTools: () => this._refreshToolRegistry(),
 				getCommands,
-				setModel: async (model) => {
+				setModel: async (model, extensionPath = "<unknown>") => {
+					const origin: ModelStateOrigin = { kind: "extension", extensionPath };
+					this._assertModelStateMutationAllowed(origin, { model, thinkingLevel: this.thinkingLevel });
 					if (!this._modelRuntime.hasConfiguredAuth(model.provider)) return false;
-					await this.setModel(model);
+					await this._setModelFromOrigin(model, origin);
 					return true;
 				},
+				acquireModelStateControl: (options, extensionPath) => this.acquireModelStateControl(options, extensionPath),
 				getThinkingLevel: () => this.thinkingLevel,
-				setThinkingLevel: (level) => this.setThinkingLevel(level),
+				setThinkingLevel: (level, extensionPath = "<unknown>") =>
+					this._setThinkingLevelFromOrigin(level, { kind: "extension", extensionPath }),
 			},
 			{
 				getModel: () => this.model,
 				getScopedModels: () => this._scopedModels,
+				getModelStateProvenance: () => this._sessionStartEvent.modelStateProvenance,
 				isIdle: () => this.isIdle,
 				isProjectTrusted: () => this.settingsManager.isProjectTrusted(),
 				getSignal: () => this.agent.signal,
@@ -2611,6 +3262,7 @@ export class AgentSession {
 		const oldRunner = this._extensionRunner;
 		const previousFlagValues = oldRunner.getFlagValues();
 		await emitSessionShutdownEvent(oldRunner, { type: "session_shutdown", reason: "reload" });
+		this._invalidateModelStateControlLease();
 		oldRunner.invalidate();
 		await this.settingsManager.reload();
 		this.syncQueueModesFromSettings();

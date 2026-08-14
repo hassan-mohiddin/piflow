@@ -148,6 +148,108 @@ describe("AgentSession compaction characterization", () => {
 		expect(harness.session.messages[0]?.role).toBe("compactionSummary");
 	});
 
+	it("does not acquire model-state control during manual compaction", async () => {
+		let extensionApi: import("../../src/index.ts").ExtensionAPI | undefined;
+		let compactStarted!: () => void;
+		let releaseCompact!: () => void;
+		const compactStartedPromise = new Promise<void>((resolve) => {
+			compactStarted = resolve;
+		});
+		const harness = await createHarness({
+			settings: { compaction: { keepRecentTokens: 1 } },
+			extensionFactories: [
+				(pi) => {
+					extensionApi = pi;
+					pi.on("session_before_compact", async (event) => {
+						compactStarted();
+						await new Promise<void>((release) => {
+							releaseCompact = release;
+						});
+						return {
+							compaction: {
+								summary: "manual compacted",
+								firstKeptEntryId: event.preparation.firstKeptEntryId,
+								tokensBefore: event.preparation.tokensBefore,
+								details: {},
+							},
+						};
+					});
+				},
+			],
+		});
+		harnesses.push(harness);
+		seedCompactableSession(harness);
+		const compactPromise = harness.session.compact();
+		await compactStartedPromise;
+		expect(harness.session.isCompacting).toBe(true);
+		expect(await extensionApi!.acquireModelStateControl({ label: "routing" })).toEqual({ status: "busy" });
+		releaseCompact();
+		await compactPromise;
+	});
+
+	it("reserves manual compaction before waiting for abort to settle", async () => {
+		let extensionApi: import("../../src/index.ts").ExtensionAPI | undefined;
+		let abortStarted!: () => void;
+		let releaseAbort!: () => void;
+		const abortStartedPromise = new Promise<void>((resolve) => {
+			abortStarted = resolve;
+		});
+		const abortReleasePromise = new Promise<void>((resolve) => {
+			releaseAbort = resolve;
+		});
+		const harness = await createHarness({
+			settings: { compaction: { keepRecentTokens: 1 } },
+			extensionFactories: [
+				(pi) => {
+					extensionApi = pi;
+					pi.on("session_before_compact", async (event) => ({
+						compaction: {
+							summary: "manual compacted",
+							firstKeptEntryId: event.preparation.firstKeptEntryId,
+							tokensBefore: event.preparation.tokensBefore,
+							details: {},
+						},
+					}));
+				},
+			],
+		});
+		harnesses.push(harness);
+		seedCompactableSession(harness);
+		vi.spyOn(harness.session, "abort").mockImplementation(async () => {
+			abortStarted();
+			await abortReleasePromise;
+		});
+
+		const compactPromise = harness.session.compact();
+		await abortStartedPromise;
+		const acquisition = await extensionApi!.acquireModelStateControl({ label: "routing" });
+		if (acquisition.status === "acquired") await acquisition.lease.release();
+		expect(acquisition).toEqual({ status: "busy" });
+
+		releaseAbort();
+		await compactPromise;
+		expect(harness.session.isIdle).toBe(true);
+	});
+
+	it("clears the manual-compaction reservation when abort setup fails", async () => {
+		let extensionApi: import("../../src/index.ts").ExtensionAPI | undefined;
+		const harness = await createHarness({
+			extensionFactories: [
+				(pi) => {
+					extensionApi = pi;
+				},
+			],
+		});
+		harnesses.push(harness);
+		vi.spyOn(harness.session, "abort").mockRejectedValue(new Error("abort setup failed"));
+
+		await expect(harness.session.compact()).rejects.toThrow("abort setup failed");
+		await new Promise<void>((resolve) => setTimeout(resolve, 0));
+		const acquired = await extensionApi!.acquireModelStateControl({ label: "routing" });
+		expect(acquired.status).toBe("acquired");
+		if (acquired.status === "acquired") await acquired.lease.release();
+	});
+
 	it("allows a queued prompt to start when manual compaction ends", async () => {
 		const harness = await createHarness({
 			settings: { compaction: { keepRecentTokens: 1 } },

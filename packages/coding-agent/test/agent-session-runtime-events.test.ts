@@ -28,6 +28,12 @@ type RecordedSessionEvent =
 
 describe("AgentSessionRuntime session lifecycle events", () => {
 	const cleanups: Array<() => Promise<void> | void> = [];
+	const explicitSdkProvenance = {
+		modelSource: "sdk",
+		thinkingSource: "clamped",
+		explicitModel: true,
+		explicitThinking: false,
+	} as const;
 
 	afterEach(async () => {
 		while (cleanups.length > 0) {
@@ -35,7 +41,7 @@ describe("AgentSessionRuntime session lifecycle events", () => {
 		}
 	});
 
-	async function createRuntimeHost(extensionFactory: ExtensionFactory) {
+	async function createRuntimeHost(extensionFactory: ExtensionFactory, initialSessionStartEvent?: SessionStartEvent) {
 		const tempDir = join(tmpdir(), `pi-runtime-events-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 		mkdirSync(tempDir, { recursive: true });
 
@@ -98,6 +104,7 @@ describe("AgentSessionRuntime session lifecycle events", () => {
 			cwd: tempDir,
 			agentDir: tempDir,
 			sessionManager: SessionManager.create(tempDir),
+			sessionStartEvent: initialSessionStartEvent,
 		});
 		await runtimeHost.session.bindExtensions({});
 
@@ -126,7 +133,9 @@ describe("AgentSessionRuntime session lifecycle events", () => {
 			});
 		});
 
-		expect(events).toEqual([{ type: "session_start", reason: "startup" }]);
+		expect(events).toEqual([
+			{ type: "session_start", reason: "startup", modelStateProvenance: explicitSdkProvenance },
+		]);
 		events.length = 0;
 
 		await runtimeHost.session.prompt("hello");
@@ -140,7 +149,12 @@ describe("AgentSessionRuntime session lifecycle events", () => {
 		expect(events).toEqual([
 			{ type: "session_before_switch", reason: "new", targetSessionFile: undefined },
 			{ type: "session_shutdown", reason: "new", targetSessionFile: secondSessionFile },
-			{ type: "session_start", reason: "new", previousSessionFile: originalSessionFile },
+			{
+				type: "session_start",
+				reason: "new",
+				previousSessionFile: originalSessionFile,
+				modelStateProvenance: explicitSdkProvenance,
+			},
 		]);
 
 		events.length = 0;
@@ -152,8 +166,53 @@ describe("AgentSessionRuntime session lifecycle events", () => {
 		expect(events).toEqual([
 			{ type: "session_before_switch", reason: "resume", targetSessionFile: originalSessionFile },
 			{ type: "session_shutdown", reason: "resume", targetSessionFile: originalSessionFile },
-			{ type: "session_start", reason: "resume", previousSessionFile: secondSessionFile },
+			{
+				type: "session_start",
+				reason: "resume",
+				previousSessionFile: secondSessionFile,
+				modelStateProvenance: {
+					...explicitSdkProvenance,
+					thinkingSource: "session",
+				},
+			},
 		]);
+	});
+
+	it("does not trust caller-supplied provenance on SDK session events", async () => {
+		const events: SessionStartEvent[] = [];
+		await createRuntimeHost(
+			(pi) => {
+				pi.on("session_start", (event) => {
+					events.push(event);
+				});
+			},
+			{
+				type: "session_start",
+				reason: "startup",
+				modelStateProvenance: {
+					modelSource: "fallback",
+					thinkingSource: "settings",
+					explicitModel: false,
+					explicitThinking: false,
+				},
+			},
+		);
+
+		expect(events[0]?.modelStateProvenance).toEqual(explicitSdkProvenance);
+	});
+
+	it("exposes startup provenance through the live extension context", async () => {
+		let eventProvenance: SessionStartEvent["modelStateProvenance"];
+		let contextProvenance: SessionStartEvent["modelStateProvenance"];
+		await createRuntimeHost((pi) => {
+			pi.on("session_start", (event, ctx) => {
+				eventProvenance = event.modelStateProvenance;
+				contextProvenance = ctx.modelStateProvenance;
+			});
+		});
+
+		expect(eventProvenance).toEqual(explicitSdkProvenance);
+		expect(contextProvenance).toEqual(explicitSdkProvenance);
 	});
 
 	it("honors session_before_switch cancellation", async () => {
@@ -168,7 +227,9 @@ describe("AgentSessionRuntime session lifecycle events", () => {
 			});
 		});
 
-		expect(events).toEqual([{ type: "session_start", reason: "startup" }]);
+		expect(events).toEqual([
+			{ type: "session_start", reason: "startup", modelStateProvenance: explicitSdkProvenance },
+		]);
 		events.length = 0;
 
 		await runtimeHost.session.prompt("hello");
@@ -225,7 +286,9 @@ describe("AgentSessionRuntime session lifecycle events", () => {
 			});
 		});
 
-		expect(events).toEqual([{ type: "session_start", reason: "startup" }]);
+		expect(events).toEqual([
+			{ type: "session_start", reason: "startup", modelStateProvenance: explicitSdkProvenance },
+		]);
 		events.length = 0;
 
 		await runtimeHost.session.prompt("hello");
@@ -239,7 +302,12 @@ describe("AgentSessionRuntime session lifecycle events", () => {
 		expect(events).toEqual([
 			{ type: "session_before_fork", entryId: userMessage.entryId, position: "before" },
 			{ type: "session_shutdown", reason: "fork", targetSessionFile: runtimeHost.session.sessionFile },
-			{ type: "session_start", reason: "fork", previousSessionFile },
+			{
+				type: "session_start",
+				reason: "fork",
+				previousSessionFile,
+				modelStateProvenance: { ...explicitSdkProvenance, thinkingSource: "session" },
+			},
 		]);
 
 		events.length = 0;

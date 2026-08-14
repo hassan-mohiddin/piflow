@@ -397,6 +397,8 @@ Fired when a session is started, loaded, or reloaded.
 pi.on("session_start", async (event, ctx) => {
   // event.reason - "startup" | "reload" | "new" | "resume" | "fork"
   // event.previousSessionFile - present for "new", "resume", and "fork"
+  // event.modelStateProvenance - host-assigned initial model/thinking selection intent
+  // ctx.modelStateProvenance - the same read-only provenance for live handlers
   ctx.ui.notify(`Session: ${ctx.sessionManager.getSessionFile() ?? "ephemeral"}`, "info");
 });
 ```
@@ -710,6 +712,19 @@ Header availability depends on provider and transport. Providers that abstract H
 
 ### Model Events
 
+#### model_state_change
+
+Fired after a supported model/thinking pair transition commits. The event is coherent: `previous` and `current` each contain the complete `{ model, thinkingLevel }` pair, and `origin` is host-assigned (`interactive`, `rpc`, `remote`, `sdk`, `extension`, or `session`).
+
+```typescript
+pi.on("model_state_change", (event) => {
+  // event.previous / event.current - complete model/thinking snapshots
+  // event.origin - descriptive host-assigned transition source
+});
+```
+
+This event is notification-only. It does not grant control, and it does not make arbitrary in-place mutation of a returned mutable `Model` descriptor lease-protected.
+
 #### model_select
 
 Fired when the model changes via `/model` command, model cycling (`Ctrl+P`), or session restore.
@@ -983,9 +998,11 @@ ctx.sessionManager.buildContextEntries()    // Active branch entries with compac
 ctx.sessionManager.getLeafId()              // Current leaf entry ID
 ```
 
-### ctx.modelRegistry / ctx.model / ctx.thinkingLevel / ctx.scopedModels
+### ctx.modelRegistry / ctx.model / ctx.thinkingLevel / ctx.scopedModels / ctx.modelStateProvenance
 
 Access to models, providers, and resolved authentication. `ctx.modelRegistry.getProvider(id)` returns the effective pi-ai provider, while `getProviderAuth(id)` resolves its current API key, headers, base URL, and provider-scoped environment without requiring a loaded model. `ctx.model` is the active model, and `ctx.thinkingLevel` is its current effective thinking level.
+
+`ctx.modelStateProvenance` is a read-only host-assigned description of the initial selection: `modelSource` is `cli`, `sdk`, `session`, `scoped`, `settings`, or `fallback`; `thinkingSource` is `cli`, `model-suffix`, `sdk`, `session`, `scoped`, `settings`, or `clamped`; and `explicitModel`/`explicitThinking` identify deliberate launch-time choices. It grants no control and must not be inferred from the resolved model pair. The same value is available as `event.modelStateProvenance` on `session_start`.
 
 `ctx.scopedModels` is the read-only list of models scoped to the current session — the same set the `/scoped-models` command shows. It is resolved at session start from the `--models` CLI flag and the `enabledModels` setting (matched against the available catalogue with minimatch on `provider/modelId` or a bare `modelId`). It is empty when no scoping is configured, meaning every available model is usable. Each entry is `{ model, thinkingLevel? }`, where `thinkingLevel` is set only when a pattern pinned it (e.g. `anthropic/*:high`). Use it to populate a model picker that mirrors the built-in one instead of enumerating the whole catalogue via `ctx.modelRegistry.getAvailable()`.
 
@@ -1687,6 +1704,28 @@ if (model) {
   }
 }
 ```
+
+### pi.acquireModelStateControl(options)
+
+Acquire exclusive ownership of supported session model/thinking controls. The returned lease is the only extension capability that can apply a complete session pair without changing global defaults. Acquisition returns `acquired`, `conflict`, or `busy`; the lease exposes `setState({ provider, modelId, thinkingLevel, correlationId? })` and `release()`.
+
+While another extension owns the lease, ordinary `pi.setModel()`, `pi.setThinkingLevel()`, and host UI/RPC controls are rejected with `ModelStateControlError`. The error carries the owner, host-assigned origin, requested pair, and current pair. The lease transition result also has bounded `applied`, `unchanged`, and `rejected` outcomes; blocked compatibility calls never persist or publish state. The host persists one combined session entry before publishing either field. The optional opaque correlation ID is bounded to 256 characters and is for durable intent matching only.
+
+```typescript
+const acquired = await pi.acquireModelStateControl({ label: "Cognitive Routing" });
+if (acquired.status === "acquired") {
+  const result = await acquired.lease.setState({
+    provider: model.provider,
+    modelId: model.id,
+    thinkingLevel: "high",
+    correlationId: "routing-intent-1",
+  });
+  // Release during shutdown or when routing no longer owns the session.
+  await acquired.lease.release();
+}
+```
+
+Provider/catalog refreshes may continue while leased, but active-session descriptor replacement is deferred until an owner transition or serialized release reconciliation. Missing identities never trigger silent fallback. A lease blocks supported replacement controls, not trusted in-place mutation of fields on a mutable `Model` object returned by `ctx.model` or the registry.
 
 ### pi.getThinkingLevel() / pi.setThinkingLevel(level)
 

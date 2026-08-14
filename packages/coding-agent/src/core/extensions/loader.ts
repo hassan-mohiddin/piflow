@@ -197,6 +197,7 @@ export function createExtensionRuntime(): ExtensionRuntime {
 		refreshTools: () => {},
 		getCommands: notInitialized,
 		setModel: () => Promise.reject(new Error("Extension runtime not initialized")),
+		acquireModelStateControl: () => Promise.reject(new Error("Extension runtime not initialized")),
 		getThinkingLevel: notInitialized,
 		setThinkingLevel: notInitialized,
 		flagValues: new Map(),
@@ -382,7 +383,12 @@ function createExtensionAPI(
 
 		setModel(model) {
 			runtime.assertActive();
-			return runtime.setModel(model);
+			return runtime.setModel(model, extension.path);
+		},
+
+		acquireModelStateControl(options) {
+			runtime.assertActive();
+			return runtime.acquireModelStateControl(options, extension.path);
 		},
 
 		getThinkingLevel() {
@@ -392,7 +398,7 @@ function createExtensionAPI(
 
 		setThinkingLevel(level) {
 			runtime.assertActive();
-			runtime.setThinkingLevel(level);
+			runtime.setThinkingLevel(level, extension.path);
 		},
 
 		registerProvider(providerOrName: Provider | string, config?: ProviderConfig) {

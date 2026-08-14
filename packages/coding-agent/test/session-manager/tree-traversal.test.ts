@@ -66,6 +66,77 @@ describe("SessionManager append and tree traversal", () => {
 			expect(entries[2].parentId).toBe(modelId);
 		});
 
+		it("appendModelStateChange persists a complete cross-provider model state", () => {
+			const session = SessionManager.inMemory();
+			const msgId = session.appendMessage(userMsg("hello"));
+
+			const stateId = session.appendModelStateChange("anthropic", "claude-opus", "max");
+
+			expect(session.getEntries()).toEqual([
+				expect.objectContaining({ type: "message", id: msgId }),
+				expect.objectContaining({
+					type: "model_state_change",
+					id: stateId,
+					parentId: msgId,
+					provider: "anthropic",
+					modelId: "claude-opus",
+					thinkingLevel: "max",
+				}),
+			]);
+			expect(session.buildSessionContext()).toMatchObject({
+				model: { provider: "anthropic", modelId: "claude-opus" },
+				thinkingLevel: "max",
+			});
+		});
+
+		it("persists a bounded opaque correlation id with model state", () => {
+			const session = SessionManager.inMemory();
+			const stateId = session.appendModelStateChange("provider", "model", "high", "routing-intent-1");
+
+			expect(session.getEntry(stateId)).toMatchObject({
+				type: "model_state_change",
+				correlationId: "routing-intent-1",
+			});
+		});
+
+		it("rejects an oversized correlation id without publishing a model state entry", () => {
+			const session = SessionManager.inMemory();
+			const entriesBefore = session.getEntries();
+
+			expect(() => session.appendModelStateChange("provider", "model", "high", "x".repeat(10_000))).toThrow(
+				"correlationId",
+			);
+			expect(session.getEntries()).toEqual(entriesBefore);
+		});
+
+		it("round-trips model state changes through a persisted session", () => {
+			const tempDir = join(tmpdir(), `session-model-state-${Date.now()}`);
+			mkdirSync(tempDir, { recursive: true });
+			try {
+				const session = SessionManager.create(tempDir, tempDir);
+				session.appendMessage(userMsg("hello"));
+				session.appendMessage(assistantMsg("response"));
+				session.appendModelStateChange("provider-b", "model-b", "high", "routing-intent-2");
+				const file = session.getSessionFile();
+				expect(file).toBeDefined();
+
+				const reopened = SessionManager.open(file!, tempDir);
+				expect(reopened.buildSessionContext()).toMatchObject({
+					model: { provider: "provider-b", modelId: "model-b" },
+					thinkingLevel: "high",
+				});
+				expect(reopened.getEntries().at(-1)).toMatchObject({
+					type: "model_state_change",
+					provider: "provider-b",
+					modelId: "model-b",
+					thinkingLevel: "high",
+					correlationId: "routing-intent-2",
+				});
+			} finally {
+				rmSync(tempDir, { recursive: true, force: true });
+			}
+		});
+
 		it("appendCompaction integrates into tree", () => {
 			const session = SessionManager.inMemory();
 
@@ -113,6 +184,47 @@ describe("SessionManager append and tree traversal", () => {
 			expect(customEntry.data).toEqual({ key: "value" });
 
 			expect(entries[2].parentId).toBe(customId);
+		});
+
+		it("durably persists a prepared custom entry before publishing it", () => {
+			const tempDir = join(tmpdir(), `session-durable-custom-${Date.now()}`);
+			mkdirSync(tempDir, { recursive: true });
+			try {
+				const session = SessionManager.create(tempDir, tempDir);
+				const file = session.getSessionFile();
+				expect(file).toBeDefined();
+				expect(existsSync(file!)).toBe(false);
+
+				const entryId = session.appendCustomEntryDurable("prepared_intent", { correlationId: "route-1" });
+
+				expect(existsSync(file!)).toBe(true);
+				expect(session.getEntry(entryId)).toMatchObject({
+					type: "custom",
+					customType: "prepared_intent",
+					data: { correlationId: "route-1" },
+				});
+				const reopened = SessionManager.open(file!, tempDir);
+				expect(reopened.getEntry(entryId)).toMatchObject({
+					type: "custom",
+					customType: "prepared_intent",
+				});
+			} finally {
+				rmSync(tempDir, { recursive: true, force: true });
+			}
+		});
+
+		it("does not publish a durable custom entry when persistence fails", () => {
+			const session = SessionManager.inMemory();
+			const entriesBefore = session.getEntries();
+			const persist = session._persist;
+			session._persist = () => {
+				throw new Error("persist failed");
+			};
+
+			expect(() => session.appendCustomEntryDurable("prepared_intent")).toThrow("persist failed");
+			expect(session.getEntries()).toEqual(entriesBefore);
+			expect(session.getLeafId()).toBeNull();
+			session._persist = persist;
 		});
 
 		it("leaf pointer advances after each append", () => {

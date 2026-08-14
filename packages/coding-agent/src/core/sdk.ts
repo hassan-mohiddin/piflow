@@ -6,7 +6,13 @@ import { resolvePath } from "../utils/paths.ts";
 import { AgentSession } from "./agent-session.ts";
 import { formatNoModelsAvailableMessage } from "./auth-guidance.ts";
 import { DEFAULT_THINKING_LEVEL } from "./defaults.ts";
-import type { ExtensionRunner, LoadExtensionsResult, SessionStartEvent, ToolDefinition } from "./extensions/index.ts";
+import type {
+	ExtensionRunner,
+	InitialModelStateProvenance,
+	LoadExtensionsResult,
+	SessionStartEvent,
+	ToolDefinition,
+} from "./extensions/index.ts";
 import { convertToLlm } from "./messages.ts";
 import { findInitialModel } from "./model-resolver.ts";
 import { ModelRuntime } from "./model-runtime.ts";
@@ -169,6 +175,21 @@ function getDefaultAgentDir(): string {
  * ```
  */
 export async function createAgentSession(options: CreateAgentSessionOptions = {}): Promise<CreateAgentSessionResult> {
+	return createAgentSessionInternal(options);
+}
+
+/** @internal Host entrypoint used when the selection boundary already assigned provenance. */
+export async function createAgentSessionWithModelStateProvenance(
+	options: CreateAgentSessionOptions,
+	modelStateProvenance: InitialModelStateProvenance,
+): Promise<CreateAgentSessionResult> {
+	return createAgentSessionInternal(options, modelStateProvenance);
+}
+
+async function createAgentSessionInternal(
+	options: CreateAgentSessionOptions = {},
+	hostModelStateProvenance?: InitialModelStateProvenance,
+): Promise<CreateAgentSessionResult> {
 	const cwd = resolvePath(options.cwd ?? options.sessionManager?.getCwd() ?? process.cwd());
 	const agentDir = options.agentDir ? resolvePath(options.agentDir) : getDefaultAgentDir();
 	let resourceLoader = options.resourceLoader;
@@ -186,12 +207,28 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		time("resourceLoader.reload");
 	}
 
-	// Check if session has existing data to restore
+	// Check if session has existing data to restore. Model-state entries are valid
+	// session state even when the branch has no message entries yet.
 	const existingSession = sessionManager.buildSessionContext();
-	const hasExistingSession = existingSession.messages.length > 0;
-	const hasThinkingEntry = sessionManager.getBranch().some((entry) => entry.type === "thinking_level_change");
+	const hasExistingSession = sessionManager
+		.getBranch()
+		.some((entry) =>
+			[
+				"message",
+				"model_change",
+				"model_state_change",
+				"thinking_level_change",
+				"compaction",
+				"branch_summary",
+			].includes(entry.type),
+		);
+	const hasThinkingEntry = sessionManager
+		.getBranch()
+		.some((entry) => entry.type === "thinking_level_change" || entry.type === "model_state_change");
 
 	let model = options.model;
+	let modelSource: InitialModelStateProvenance["modelSource"] = options.model ? "sdk" : "fallback";
+	let explicitModel = options.model !== undefined;
 	let modelFallbackMessage: string | undefined;
 
 	// If session has data, try to restore model from it
@@ -199,6 +236,8 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		const restoredModel = modelRuntime.getModel(existingSession.model.provider, existingSession.model.modelId);
 		if (restoredModel && modelRuntime.hasConfiguredAuth(restoredModel.provider)) {
 			model = restoredModel;
+			modelSource = "session";
+			explicitModel = false;
 		}
 		if (!model) {
 			modelFallbackMessage = `Could not restore model ${existingSession.model.provider}/${existingSession.model.modelId}`;
@@ -216,6 +255,8 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			modelRuntime,
 		});
 		model = result.model;
+		modelSource = result.modelSource;
+		explicitModel = false;
 		if (!model) {
 			modelFallbackMessage = formatNoModelsAvailableMessage();
 		} else if (modelFallbackMessage) {
@@ -224,18 +265,22 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 	}
 
 	let thinkingLevel = options.thinkingLevel;
+	let thinkingSource: InitialModelStateProvenance["thinkingSource"] = "settings";
+	const explicitThinking = options.thinkingLevel !== undefined;
 
 	// If session has data, restore thinking level from it
-	if (thinkingLevel === undefined && hasExistingSession) {
-		thinkingLevel = hasThinkingEntry
-			? (existingSession.thinkingLevel as ThinkingLevel)
-			: (settingsManager.getDefaultThinkingLevel() ?? DEFAULT_THINKING_LEVEL);
+	if (thinkingLevel === undefined && hasExistingSession && hasThinkingEntry) {
+		thinkingLevel = existingSession.thinkingLevel as ThinkingLevel;
+		thinkingSource = "session";
 	}
 
 	// Fall back to settings default
 	if (thinkingLevel === undefined) {
 		thinkingLevel = settingsManager.getDefaultThinkingLevel() ?? DEFAULT_THINKING_LEVEL;
+		thinkingSource = options.thinkingLevel === undefined ? "settings" : "sdk";
 	}
+	if (options.thinkingLevel !== undefined) thinkingSource = "sdk";
+	const requestedThinkingLevel = thinkingLevel;
 
 	// Clamp to model capabilities
 	if (!model) {
@@ -243,6 +288,21 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 	} else {
 		thinkingLevel = clampThinkingLevel(model, thinkingLevel) as ThinkingLevel;
 	}
+	if (thinkingLevel !== requestedThinkingLevel) {
+		thinkingSource = "clamped";
+	}
+
+	const computedModelStateProvenance: InitialModelStateProvenance = {
+		modelSource,
+		thinkingSource,
+		explicitModel,
+		explicitThinking,
+	};
+	const modelStateProvenance = hostModelStateProvenance ?? computedModelStateProvenance;
+	const sessionStartEvent: SessionStartEvent = {
+		...(options.sessionStartEvent ?? { type: "session_start", reason: "startup" }),
+		modelStateProvenance,
+	};
 
 	const defaultActiveToolNames: ToolName[] = ["read", "bash", "edit", "write"];
 	const configuredDefaultToolNames = settingsManager.getDefaultTools();
@@ -389,7 +449,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		allowedToolNames,
 		excludedToolNames,
 		extensionRunnerRef,
-		sessionStartEvent: options.sessionStartEvent,
+		sessionStartEvent,
 	});
 	const extensionsResult = resourceLoader.getExtensions();
 

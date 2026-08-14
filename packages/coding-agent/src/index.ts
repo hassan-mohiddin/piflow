@@ -18,6 +18,7 @@ export {
 	type AgentSessionEvent,
 	type AgentSessionEventListener,
 	type ModelCycleResult,
+	ModelStateControlError,
 	type ParsedSkillBlock,
 	type PromptOptions,
 	parseSkillBlock,
@@ -51,6 +52,7 @@ export {
 export { createEventBus, type EventBus, type EventBusController } from "./core/event-bus.ts";
 // Extension system
 export type {
+	AcquireModelStateControlHandler,
 	AgentEndEvent,
 	AgentSettledEvent,
 	AgentStartEvent,
@@ -107,6 +109,15 @@ export type {
 	MessageRenderOptions,
 	MessageStartEvent,
 	MessageUpdateEvent,
+	ModelStateChangeEvent,
+	ModelStateControlAcquisition,
+	ModelStateControlLease,
+	ModelStateControlOptions,
+	ModelStateControlReleaseResult,
+	ModelStateControlRequest,
+	ModelStateControlSnapshot,
+	ModelStateControlTransitionResult,
+	ModelStateOrigin,
 	ProjectTrustContext,
 	ProjectTrustEvent,
 	ProjectTrustEventDecision,
@@ -170,6 +181,9 @@ export type { ReadonlyFooterDataProvider } from "./core/footer-data-provider.ts"
 export { convertToLlm } from "./core/messages.ts";
 export { ModelRegistry } from "./core/model-registry.ts";
 export {
+	type InitialModelSource,
+	type InitialModelStateProvenance,
+	type InitialThinkingSource,
 	type ModelScopeDiagnostic,
 	type ResolveCliModelResult,
 	type ResolveModelScopeResult,
@@ -234,6 +248,7 @@ export {
 	type FileEntry,
 	getLatestCompactionEntry,
 	type ModelChangeEntry,
+	type ModelStateChangeEntry,
 	migrateSessionEntries,
 	type NewSessionOptions,
 	parseSessionEntries,
