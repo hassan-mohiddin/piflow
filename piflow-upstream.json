@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "repository": "https://github.com/earendil-works/pi",
+    "stableTagPattern": "^v(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$",
+    "developmentRef": "main",
+    "packageManifest": "packages/coding-agent/package.json"
+  },
+  "accepted": {
+    "ref": "v0.84.1",
+    "version": "0.84.1",
+    "commit": "53fa77ccd8a279eb87e92294ef3687b03ff80112"
+  }
+}
