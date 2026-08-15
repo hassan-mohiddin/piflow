@@ -1,6 +1,6 @@
 {
 	"name": "@hassan-mohiddin/piflow",
-	"version": "0.84.1",
+	"version": "0.1.0",
 	"description": "PiFlow coding agent CLI with read, bash, edit, write tools and session management",
 	"type": "module",
 	"piConfig": {
