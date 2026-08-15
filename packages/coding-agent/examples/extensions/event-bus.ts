@@ -7,7 +7,7 @@
  * Usage: /emit [event-name] [data] - emit an event on the bus
  */
 
-import type { ExtensionAPI, ExtensionContext } from "@hassan-mohiddin/piflow";
+import type { ExtensionAPI, ExtensionContext } from "@hassangameryt/piflow";
 
 export default function (pi: ExtensionAPI) {
 	// Store ctx for use in event handler

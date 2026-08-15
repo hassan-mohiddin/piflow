@@ -9,7 +9,7 @@
  */
 
 import { Box, Text } from "@earendil-works/pi-tui";
-import type { ExtensionAPI } from "@hassan-mohiddin/piflow";
+import type { ExtensionAPI } from "@hassangameryt/piflow";
 
 interface StatusCardData {
 	message: string;

@@ -7,7 +7,7 @@
  * - /timed-signal - Shows confirm using AbortSignal (manual approach)
  */
 
-import type { ExtensionAPI } from "@hassan-mohiddin/piflow";
+import type { ExtensionAPI } from "@hassangameryt/piflow";
 
 export default function (pi: ExtensionAPI) {
 	// Simple approach: use timeout option (recommended)

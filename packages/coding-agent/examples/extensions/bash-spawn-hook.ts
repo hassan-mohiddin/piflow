@@ -7,8 +7,8 @@
  *   piflow -e ./bash-spawn-hook.ts
  */
 
-import type { ExtensionAPI } from "@hassan-mohiddin/piflow";
-import { createBashTool } from "@hassan-mohiddin/piflow";
+import type { ExtensionAPI } from "@hassangameryt/piflow";
+import { createBashTool } from "@hassangameryt/piflow";
 
 export default function (pi: ExtensionAPI) {
 	const cwd = process.cwd();

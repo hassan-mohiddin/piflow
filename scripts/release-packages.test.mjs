@@ -7,7 +7,7 @@ test("PiFlow release publication contains only the user-facing CLI package", () 
 	assert.equal(packages.length, 1);
 	assert.deepEqual(packages[0], {
 		directory: "packages/coding-agent",
-		name: "@hassan-mohiddin/piflow",
+		name: "@hassangameryt/piflow",
 		version: packages[0].version,
 	});
 });

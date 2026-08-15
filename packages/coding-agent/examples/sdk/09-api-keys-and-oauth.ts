@@ -4,7 +4,7 @@
  * Configure provider auth through ModelRuntime.
  */
 
-import { createAgentSession, ModelRuntime, SessionManager } from "@hassan-mohiddin/piflow";
+import { createAgentSession, ModelRuntime, SessionManager } from "@hassangameryt/piflow";
 
 const modelRuntime = await ModelRuntime.create();
 const { session: defaultAuthSession } = await createAgentSession({

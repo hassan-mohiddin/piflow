@@ -13,7 +13,7 @@
  * Try it in a project containing .piflow, AGENTS.md/CLAUDE.md, or .agents/skills.
  */
 
-import type { ExtensionAPI, ProjectTrustEventResult } from "@hassan-mohiddin/piflow";
+import type { ExtensionAPI, ProjectTrustEventResult } from "@hassangameryt/piflow";
 
 export default function (pi: ExtensionAPI) {
 	let loadCount = 0;

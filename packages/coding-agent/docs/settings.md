@@ -79,7 +79,7 @@ For VS Code, include `--wait` so piflow resumes after the editor exits:
 
 ### Telemetry and update checks
 
-`enableInstallTelemetry` controls the anonymous install/update ping to the upstream Pi telemetry service at `https://pi.dev/api/report-install`. Opting out of telemetry does not disable update checks; PiFlow checks npm metadata for `@hassan-mohiddin/piflow` to look for the latest version.
+`enableInstallTelemetry` controls the anonymous install/update ping to the upstream Pi telemetry service at `https://pi.dev/api/report-install`. Opting out of telemetry does not disable update checks; PiFlow checks npm metadata for `@hassangameryt/piflow` to look for the latest version.
 
 Set `PI_SKIP_VERSION_CHECK=1` to disable the PiFlow version update check. Use `--offline` or `PI_OFFLINE=1` to disable all startup network operations described here, including update checks, package update checks, and install/update telemetry.
 

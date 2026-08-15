@@ -11,7 +11,7 @@ import {
 	getAgentDir,
 	type PromptTemplate,
 	SessionManager,
-} from "@hassan-mohiddin/piflow";
+} from "@hassangameryt/piflow";
 
 // Define custom templates
 const deployTemplate: PromptTemplate = {

@@ -3,7 +3,7 @@
 </p>
 <p align="center">
   <a href="https://discord.com/invite/3cU7Bz4UPx"><img alt="Discord" src="https://img.shields.io/badge/discord-community-5865F2?style=flat-square&logo=discord&logoColor=white" /></a>
-  <a href="https://www.npmjs.com/package/@hassan-mohiddin/piflow"><img alt="npm" src="https://img.shields.io/npm/v/@hassan-mohiddin/piflow?style=flat-square" /></a>
+  <a href="https://www.npmjs.com/package/@hassangameryt/piflow"><img alt="npm" src="https://img.shields.io/npm/v/@hassangameryt/piflow?style=flat-square" /></a>
 </p>
 
 > New issues and PRs from new contributors are auto-closed by default. Maintainers review auto-closed issues daily. See [CONTRIBUTING.md](../../CONTRIBUTING.md).
@@ -61,7 +61,7 @@ I regularly publish my own `pi-mono` work sessions here:
 ## Quick Start
 
 ```bash
-npm install -g --ignore-scripts @hassan-mohiddin/piflow
+npm install -g --ignore-scripts @hassangameryt/piflow
 ```
 
 `--ignore-scripts` disables dependency lifecycle scripts during install. PiFlow does not require install scripts for normal npm installs.
@@ -304,7 +304,7 @@ Use `/trust` in interactive mode to save a project trust decision for future ses
 
 PiFlow has two separate startup features:
 
-- **Update check:** fetches npm metadata for `@hassan-mohiddin/piflow` to check whether a newer PiFlow version exists. Disable it with `PI_SKIP_VERSION_CHECK=1`. Disabling update checks only turns off this check.
+- **Update check:** fetches npm metadata for `@hassangameryt/piflow` to check whether a newer PiFlow version exists. Disable it with `PI_SKIP_VERSION_CHECK=1`. Disabling update checks only turns off this check.
 - **Install/update telemetry:** after first install or a changelog-detected update, sends an anonymous version ping to the upstream Pi telemetry service at `https://pi.dev/api/report-install`. This setting also controls optional provider attribution headers for OpenRouter, Cloudflare, and direct NVIDIA NIM requests. Opt out by setting `enableInstallTelemetry` to `false` in `settings.json`, or by setting `PI_TELEMETRY=0`.
 
 Use `--offline` or `PI_OFFLINE=1` to disable all startup network operations described here, including update checks, package update checks, and install/update telemetry.
@@ -456,7 +456,7 @@ See [docs/packages.md](docs/packages.md).
 ### SDK
 
 ```typescript
-import { createAgentSession, ModelRuntime, SessionManager } from "@hassan-mohiddin/piflow";
+import { createAgentSession, ModelRuntime, SessionManager } from "@hassangameryt/piflow";
 
 const modelRuntime = await ModelRuntime.create();
 const { session } = await createAgentSession({

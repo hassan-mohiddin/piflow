@@ -11,7 +11,7 @@
  * Start piflow with this extension:
  *   piflow -e ./examples/extensions/input-transform-streaming.ts
  */
-import type { ExtensionAPI } from "@hassan-mohiddin/piflow";
+import type { ExtensionAPI } from "@hassangameryt/piflow";
 
 const TRIGGER = /\b(changes?|diff|modified)\b/i;
 

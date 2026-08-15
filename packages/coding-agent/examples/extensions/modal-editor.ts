@@ -10,7 +10,7 @@
  */
 
 import { matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import { CustomEditor, type ExtensionAPI } from "@hassan-mohiddin/piflow";
+import { CustomEditor, type ExtensionAPI } from "@hassangameryt/piflow";
 
 // Normal mode key mappings: key -> escape sequence (or null for mode switch)
 const NORMAL_KEYS: Record<string, string | null> = {

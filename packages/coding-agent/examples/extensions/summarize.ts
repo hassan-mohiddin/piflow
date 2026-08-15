@@ -1,7 +1,7 @@
 import { uuidv7 } from "@earendil-works/pi-ai";
 import { Container, Markdown, matchesKey, Text } from "@earendil-works/pi-tui";
-import type { ExtensionAPI, ExtensionCommandContext } from "@hassan-mohiddin/piflow";
-import { DynamicBorder, getMarkdownTheme } from "@hassan-mohiddin/piflow";
+import type { ExtensionAPI, ExtensionCommandContext } from "@hassangameryt/piflow";
+import { DynamicBorder, getMarkdownTheme } from "@hassangameryt/piflow";
 
 type ContentBlock = {
 	type?: string;

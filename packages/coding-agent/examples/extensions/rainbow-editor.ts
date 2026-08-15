@@ -4,7 +4,7 @@
  * Usage: piflow --extension ./examples/extensions/rainbow-editor.ts
  */
 
-import { CustomEditor, type ExtensionAPI } from "@hassan-mohiddin/piflow";
+import { CustomEditor, type ExtensionAPI } from "@hassangameryt/piflow";
 
 // Base colors (coral → yellow → green → teal → blue → purple → pink)
 const COLORS: [number, number, number][] = [

@@ -3,7 +3,7 @@
 </p>
 <p align="center">
   <a href="https://discord.com/invite/3cU7Bz4UPx"><img alt="Discord" src="https://img.shields.io/badge/discord-community-5865F2?style=flat-square&logo=discord&logoColor=white" /></a>
-  <a href="https://www.npmjs.com/package/@hassan-mohiddin/piflow"><img alt="npm" src="https://img.shields.io/npm/v/@hassan-mohiddin/piflow?style=flat-square" /></a>
+  <a href="https://www.npmjs.com/package/@hassangameryt/piflow"><img alt="npm" src="https://img.shields.io/npm/v/@hassangameryt/piflow?style=flat-square" /></a>
 </p>
 
 > New issues and PRs from new contributors are auto-closed by default. Maintainers review auto-closed issues daily. See [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -12,7 +12,7 @@
 
 PiFlow is an independently released coding-agent CLI built from the PiFlow upstream project. It keeps upstream library package identities while owning its launcher, state, synchronization, and release artifacts.
 
-* **[@hassan-mohiddin/piflow](packages/coding-agent)**: Interactive PiFlow coding agent CLI
+* **[@hassangameryt/piflow](packages/coding-agent)**: Interactive PiFlow coding agent CLI
 * **[@earendil-works/pi-agent-core](packages/agent)**: Agent runtime with tool calling and state management
 * **[@earendil-works/pi-ai](packages/ai)**: Unified multi-provider LLM API (OpenAI, Anthropic, Google, …)
 
@@ -28,7 +28,7 @@ To learn more about PiFlow:
 | **[@earendil-works/pi-telemetry](packages/telemetry)** | Vendor-neutral telemetry contracts, reference adapter, conformance tests, and typed schemas |
 | **[@earendil-works/pi-ai](packages/ai)** | Unified multi-provider LLM API (OpenAI, Anthropic, Google, etc.) |
 | **[@earendil-works/pi-agent-core](packages/agent)** | Agent runtime with tool calling and state management |
-| **[@hassan-mohiddin/piflow](packages/coding-agent)** | Interactive PiFlow coding agent CLI |
+| **[@hassangameryt/piflow](packages/coding-agent)** | Interactive PiFlow coding agent CLI |
 | **[@earendil-works/pi-tui](packages/tui)** | Terminal UI library with differential rendering |
 
 For Slack/chat automation and workflows see [earendil-works/pi-chat](https://github.com/earendil-works/pi-chat).
@@ -63,7 +63,7 @@ npm run check         # Lint, format, and type check
 Build the coding-agent workspace, then run the checkout through the PiFlow development launcher:
 
 ```bash
-npm run build --workspace=@hassan-mohiddin/piflow
+npm run build --workspace=@hassangameryt/piflow
 npm run piflow:dev -- --version
 ```
 

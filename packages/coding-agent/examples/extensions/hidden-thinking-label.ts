@@ -18,7 +18,7 @@
  *   /thinking-label          Reset to the default label
  */
 
-import type { ExtensionAPI, ExtensionContext } from "@hassan-mohiddin/piflow";
+import type { ExtensionAPI, ExtensionContext } from "@hassangameryt/piflow";
 
 const DEFAULT_LABEL = "Pondering...";
 

@@ -5,7 +5,7 @@
  * from cwd and ~/.piflow/agent. Model chosen from settings or first available.
  */
 
-import { createAgentSession } from "@hassan-mohiddin/piflow";
+import { createAgentSession } from "@hassangameryt/piflow";
 
 const { session } = await createAgentSession();
 

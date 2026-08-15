@@ -5,7 +5,7 @@
  * Demonstrates how extensions can use ctx.shutdown() to exit piflow cleanly.
  */
 
-import type { ExtensionAPI } from "@hassan-mohiddin/piflow";
+import type { ExtensionAPI } from "@hassangameryt/piflow";
 import { Type } from "typebox";
 
 export default function (pi: ExtensionAPI) {

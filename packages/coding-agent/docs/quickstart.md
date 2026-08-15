@@ -7,7 +7,7 @@ This page gets you from install to a useful first piflow session.
 PiFlow is distributed as an npm package:
 
 ```bash
-npm install -g --ignore-scripts @hassan-mohiddin/piflow
+npm install -g --ignore-scripts @hassangameryt/piflow
 ```
 
 `--ignore-scripts` disables dependency lifecycle scripts during install. PiFlow does not require install scripts for normal npm installs.
@@ -18,16 +18,16 @@ Use the package manager that installed PiFlow:
 
 ```bash
 # npm install -g
-npm uninstall -g @hassan-mohiddin/piflow
+npm uninstall -g @hassangameryt/piflow
 
 # pnpm
-pnpm remove -g @hassan-mohiddin/piflow
+pnpm remove -g @hassangameryt/piflow
 
 # Yarn
-yarn global remove @hassan-mohiddin/piflow
+yarn global remove @hassangameryt/piflow
 
 # Bun
-bun uninstall -g @hassan-mohiddin/piflow
+bun uninstall -g @hassangameryt/piflow
 ```
 
 Uninstalling piflow leaves settings, credentials, sessions, and installed piflow packages in `~/.piflow/agent/`.

@@ -4,7 +4,7 @@
  * Control session persistence: in-memory, new file, continue, or open specific.
  */
 
-import { createAgentSession, SessionManager } from "@hassan-mohiddin/piflow";
+import { createAgentSession, SessionManager } from "@hassangameryt/piflow";
 
 // In-memory (no persistence)
 const { session: inMemory } = await createAgentSession({

@@ -1,11 +1,6 @@
 import type { Component, EditorTheme, TUI } from "@earendil-works/pi-tui";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import {
-	CustomEditor,
-	type ExtensionAPI,
-	type ExtensionContext,
-	type KeybindingsManager,
-} from "@hassan-mohiddin/piflow";
+import { CustomEditor, type ExtensionAPI, type ExtensionContext, type KeybindingsManager } from "@hassangameryt/piflow";
 
 function fitBorder(
 	left: string,

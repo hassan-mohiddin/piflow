@@ -490,7 +490,7 @@ try {
 }
 
 const piConfigName: string | undefined = pkg.piConfig?.name;
-export const PACKAGE_NAME: string = pkg.name || "@hassan-mohiddin/piflow";
+export const PACKAGE_NAME: string = pkg.name || "@hassangameryt/piflow";
 export const APP_NAME: string = piConfigName || "piflow";
 export const APP_TITLE: string = piConfigName ? APP_NAME : "PiFlow";
 export const CONFIG_DIR_NAME: string = pkg.piConfig?.configDir || ".piflow";

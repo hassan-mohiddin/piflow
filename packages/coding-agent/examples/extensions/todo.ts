@@ -12,7 +12,7 @@
 
 import { StringEnum } from "@earendil-works/pi-ai";
 import { matchesKey, Text, truncateToWidth } from "@earendil-works/pi-tui";
-import type { ExtensionAPI, ExtensionContext, Theme } from "@hassan-mohiddin/piflow";
+import type { ExtensionAPI, ExtensionContext, Theme } from "@hassangameryt/piflow";
 import { Type } from "typebox";
 
 interface Todo {

@@ -142,7 +142,7 @@ cp permission-gate.ts ~/.piflow/agent/extensions/
 See [docs/extensions.md](../../docs/extensions.md) for full documentation.
 
 ```typescript
-import type { ExtensionAPI } from "@hassan-mohiddin/piflow";
+import type { ExtensionAPI } from "@hassangameryt/piflow";
 import { Type } from "typebox";
 
 export default function (pi: ExtensionAPI) {

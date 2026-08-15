@@ -7,7 +7,7 @@ PiFlow is a minimal terminal coding harness. It is designed to stay small at the
 Install PiFlow with npm:
 
 ```bash
-npm install -g --ignore-scripts @hassan-mohiddin/piflow
+npm install -g --ignore-scripts @hassangameryt/piflow
 ```
 
 `--ignore-scripts` disables dependency lifecycle scripts during install. PiFlow does not require install scripts for normal npm installs.
@@ -17,10 +17,10 @@ Standalone binaries are available from the [PiFlow GitHub Releases](https://gith
 To uninstall piflow itself, use npm for curl and npm installs:
 
 ```bash
-npm uninstall -g @hassan-mohiddin/piflow
+npm uninstall -g @hassangameryt/piflow
 ```
 
-For pnpm, Yarn, or Bun installs, use the matching global remove command: `pnpm remove -g @hassan-mohiddin/piflow`, `yarn global remove @hassan-mohiddin/piflow`, or `bun uninstall -g @hassan-mohiddin/piflow`.
+For pnpm, Yarn, or Bun installs, use the matching global remove command: `pnpm remove -g @hassangameryt/piflow`, `yarn global remove @hassangameryt/piflow`, or `bun uninstall -g @hassangameryt/piflow`.
 
 Then run it in a project directory:
 

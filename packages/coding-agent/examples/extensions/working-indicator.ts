@@ -16,7 +16,7 @@
  *   /working-indicator reset     Restore pi's default spinner
  */
 
-import type { ExtensionAPI, ExtensionContext, WorkingIndicatorOptions } from "@hassan-mohiddin/piflow";
+import type { ExtensionAPI, ExtensionContext, WorkingIndicatorOptions } from "@hassangameryt/piflow";
 
 type WorkingIndicatorMode = "dot" | "none" | "pulse" | "spinner" | "default";
 

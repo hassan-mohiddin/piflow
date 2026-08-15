@@ -165,7 +165,7 @@ Attribution:
 
    The release script bumps all workspace versions, updates changelogs, regenerates release artifacts, runs `npm run check`, commits `Release vX.Y.Z`, tags `vX.Y.Z`, adds fresh `## [Unreleased]` changelog sections, and commits `Add [Unreleased] section for next cycle`. It does not push; pushing `main` and the tag is separately authorized.
 
-4. **CI publishes the PiFlow release**: pushing an authorized `vX.Y.Z` tag triggers `.github/workflows/build-binaries.yml`. The `publish-npm` job publishes only `@hassan-mohiddin/piflow` through npm trusted publishing with GitHub Actions OIDC. The workflow stages PiFlow source and binaries as a draft GitHub Release, then publishes that release after npm publication succeeds. PiFlow version checks use npm metadata; there is no PiFlow release marker on `pi.dev`.
+4. **CI publishes the PiFlow release**: pushing an authorized `vX.Y.Z` tag triggers `.github/workflows/build-binaries.yml`. The `publish-npm` job publishes only `@hassangameryt/piflow` through npm trusted publishing with GitHub Actions OIDC. The workflow stages PiFlow source and binaries as a draft GitHub Release, then publishes that release after npm publication succeeds. PiFlow version checks use npm metadata; there is no PiFlow release marker on `pi.dev`.
 
 5. **If CI publication fails**: inspect the failed job. The publish helper is idempotent and skips the package version if it is already present on npm. Rerun the failed job or workflow after fixing CI or transient npm issues. Do not rerun `npm run release:patch` or `npm run release:minor` for the same version.
 

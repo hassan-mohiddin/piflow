@@ -3,7 +3,7 @@
  */
 
 import { Type } from "@earendil-works/pi-ai";
-import { defineTool, type ExtensionAPI } from "@hassan-mohiddin/piflow";
+import { defineTool, type ExtensionAPI } from "@hassangameryt/piflow";
 
 const helloTool = defineTool({
 	name: "hello",

@@ -17,7 +17,7 @@
  */
 
 import { Text } from "@earendil-works/pi-tui";
-import type { ExtensionAPI } from "@hassan-mohiddin/piflow";
+import type { ExtensionAPI } from "@hassangameryt/piflow";
 import {
 	createBashTool,
 	createEditTool,
@@ -26,7 +26,7 @@ import {
 	createLsTool,
 	createReadTool,
 	createWriteTool,
-} from "@hassan-mohiddin/piflow";
+} from "@hassangameryt/piflow";
 import { homedir } from "os";
 
 /**

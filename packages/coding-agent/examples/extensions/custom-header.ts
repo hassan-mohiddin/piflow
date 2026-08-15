@@ -5,8 +5,8 @@
  * (logo + keybinding hints) with a custom component showing the piflow mascot.
  */
 
-import type { ExtensionAPI, Theme } from "@hassan-mohiddin/piflow";
-import { VERSION } from "@hassan-mohiddin/piflow";
+import type { ExtensionAPI, Theme } from "@hassangameryt/piflow";
+import { VERSION } from "@hassangameryt/piflow";
 
 // --- PI MASCOT ---
 // Based on pi_mascot.ts - the piflow agent character

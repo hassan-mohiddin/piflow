@@ -1,4 +1,4 @@
-import type { ExtensionAPI, ExtensionContext } from "@hassan-mohiddin/piflow";
+import type { ExtensionAPI, ExtensionContext } from "@hassangameryt/piflow";
 
 const COMPACT_THRESHOLD_TOKENS = 100_000;
 

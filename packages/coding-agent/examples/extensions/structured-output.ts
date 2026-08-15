@@ -6,7 +6,7 @@
  */
 
 import { Text } from "@earendil-works/pi-tui";
-import { defineTool, type ExtensionAPI } from "@hassan-mohiddin/piflow";
+import { defineTool, type ExtensionAPI } from "@hassangameryt/piflow";
 import { Type } from "typebox";
 
 interface StructuredOutputDetails {

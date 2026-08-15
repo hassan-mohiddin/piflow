@@ -17,7 +17,7 @@ pkg update && pkg upgrade
 pkg install nodejs termux-api git
 
 # Install piflow
-npm install -g --ignore-scripts @hassan-mohiddin/piflow
+npm install -g --ignore-scripts @hassangameryt/piflow
 
 # Create config directory
 mkdir -p ~/.piflow/agent

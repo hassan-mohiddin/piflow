@@ -45,8 +45,8 @@ import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SandboxManager, type SandboxRuntimeConfig } from "@anthropic-ai/sandbox-runtime";
-import type { ExtensionAPI } from "@hassan-mohiddin/piflow";
-import { type BashOperations, CONFIG_DIR_NAME, createBashTool, getAgentDir } from "@hassan-mohiddin/piflow";
+import type { ExtensionAPI } from "@hassangameryt/piflow";
+import { type BashOperations, CONFIG_DIR_NAME, createBashTool, getAgentDir } from "@hassangameryt/piflow";
 
 interface SandboxConfig extends SandboxRuntimeConfig {
 	enabled?: boolean;

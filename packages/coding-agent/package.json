@@ -1,5 +1,5 @@
 {
-	"name": "@hassan-mohiddin/piflow",
+	"name": "@hassangameryt/piflow",
 	"version": "0.1.0",
 	"description": "PiFlow coding agent CLI with read, bash, edit, write tools and session management",
 	"type": "module",

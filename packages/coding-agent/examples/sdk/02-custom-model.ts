@@ -4,7 +4,7 @@
  * Shows how to select a specific model and thinking level.
  */
 
-import { createAgentSession, ModelRuntime } from "@hassan-mohiddin/piflow";
+import { createAgentSession, ModelRuntime } from "@hassangameryt/piflow";
 
 const modelRuntime = await ModelRuntime.create();
 

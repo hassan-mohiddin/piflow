@@ -145,7 +145,7 @@ async function assertDevelopmentBuild(paths) {
     await access(join(paths.packageRoot, "package.json"));
   } catch {
     throw new Error(
-      `PiFlow development build is missing at ${paths.cliPath}. Run: npm run build --workspace=@hassan-mohiddin/piflow`,
+      `PiFlow development build is missing at ${paths.cliPath}. Run: npm run build --workspace=@hassangameryt/piflow`,
     );
   }
 }

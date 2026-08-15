@@ -3,7 +3,7 @@
  */
 
 import { matchesKey, visibleWidth } from "@earendil-works/pi-tui";
-import type { ExtensionAPI } from "@hassan-mohiddin/piflow";
+import type { ExtensionAPI } from "@hassangameryt/piflow";
 
 const GAME_WIDTH = 40;
 const GAME_HEIGHT = 15;

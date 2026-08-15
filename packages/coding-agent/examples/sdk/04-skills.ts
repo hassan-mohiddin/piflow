@@ -12,7 +12,7 @@ import {
 	getAgentDir,
 	SessionManager,
 	type Skill,
-} from "@hassan-mohiddin/piflow";
+} from "@hassangameryt/piflow";
 
 // Or define custom skills inline
 const customSkill: Skill = {

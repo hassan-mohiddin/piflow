@@ -10,7 +10,7 @@
  * 3. Use /commands extensions to filter by source
  */
 
-import type { ExtensionAPI, SlashCommandInfo } from "@hassan-mohiddin/piflow";
+import type { ExtensionAPI, SlashCommandInfo } from "@hassangameryt/piflow";
 
 export default function commandsExtension(pi: ExtensionAPI) {
 	pi.registerCommand("commands", {

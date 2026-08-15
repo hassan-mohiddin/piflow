@@ -10,8 +10,8 @@
  */
 
 import { Container, type SettingItem, SettingsList } from "@earendil-works/pi-tui";
-import type { ExtensionAPI, ExtensionContext, ToolInfo } from "@hassan-mohiddin/piflow";
-import { getSettingsListTheme } from "@hassan-mohiddin/piflow";
+import type { ExtensionAPI, ExtensionContext, ToolInfo } from "@hassangameryt/piflow";
+import { getSettingsListTheme } from "@hassangameryt/piflow";
 
 // State persisted to session
 interface ToolsState {

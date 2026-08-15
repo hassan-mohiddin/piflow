@@ -4,7 +4,7 @@
  * Shows how to replace or modify the default system prompt.
  */
 
-import { createAgentSession, DefaultResourceLoader, getAgentDir, SessionManager } from "@hassan-mohiddin/piflow";
+import { createAgentSession, DefaultResourceLoader, getAgentDir, SessionManager } from "@hassangameryt/piflow";
 
 const cwd = process.cwd();
 const agentDir = getAgentDir();

@@ -4,7 +4,7 @@
  * Override settings using SettingsManager.
  */
 
-import { createAgentSession, SessionManager, SettingsManager } from "@hassan-mohiddin/piflow";
+import { createAgentSession, SessionManager, SettingsManager } from "@hassangameryt/piflow";
 
 const cwd = process.cwd();
 

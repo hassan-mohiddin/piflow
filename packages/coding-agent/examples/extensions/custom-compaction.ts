@@ -14,8 +14,8 @@
  */
 
 import { uuidv7 } from "@earendil-works/pi-ai";
-import type { ExtensionAPI } from "@hassan-mohiddin/piflow";
-import { convertToLlm, serializeConversation } from "@hassan-mohiddin/piflow";
+import type { ExtensionAPI } from "@hassangameryt/piflow";
+import { convertToLlm, serializeConversation } from "@hassangameryt/piflow";
 
 export default function (pi: ExtensionAPI) {
 	pi.on("session_before_compact", async (event, ctx) => {

@@ -10,7 +10,7 @@
  * extensions system using pi.registerTool().
  */
 
-import { createAgentSession, SessionManager } from "@hassan-mohiddin/piflow";
+import { createAgentSession, SessionManager } from "@hassangameryt/piflow";
 
 // Read-only mode (no edit/write)
 const { session: readOnlySession } = await createAgentSession({

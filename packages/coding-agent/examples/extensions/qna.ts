@@ -8,8 +8,8 @@
  */
 
 import type { UserMessage } from "@earendil-works/pi-ai";
-import type { ExtensionAPI } from "@hassan-mohiddin/piflow";
-import { BorderedLoader } from "@hassan-mohiddin/piflow";
+import type { ExtensionAPI } from "@hassangameryt/piflow";
+import { BorderedLoader } from "@hassangameryt/piflow";
 
 const SYSTEM_PROMPT = `You are a question extractor. Given text from a conversation, extract any questions that need answering and format them for the user to fill in.
 

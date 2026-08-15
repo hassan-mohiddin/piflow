@@ -9,7 +9,7 @@ import {
 } from "../src/utils/version-check.ts";
 import { allowNetwork } from "./test-network-env.ts";
 
-const PACKAGE_NAME = "@hassan-mohiddin/piflow";
+const PACKAGE_NAME = "@hassangameryt/piflow";
 const REGISTRY_URL = `https://registry.npmjs.org/${encodeURIComponent(PACKAGE_NAME)}`;
 const originalSkipVersionCheck = process.env.PI_SKIP_VERSION_CHECK;
 
@@ -102,7 +102,7 @@ describe("version checks", () => {
 	});
 
 	it("uses the registry package name when metadata provides one", async () => {
-		const fetchMock = vi.fn(async () => npmMetadata("1.2.4", "@hassan-mohiddin/piflow"));
+		const fetchMock = vi.fn(async () => npmMetadata("1.2.4", "@hassangameryt/piflow"));
 		vi.stubGlobal("fetch", fetchMock);
 
 		await expect(getLatestPiFlowRelease("1.2.3")).resolves.toEqual({

@@ -9,7 +9,7 @@
  */
 
 import { CURSOR_MARKER, type Focusable, matchesKey, visibleWidth } from "@earendil-works/pi-tui";
-import type { ExtensionAPI, ExtensionCommandContext, Theme } from "@hassan-mohiddin/piflow";
+import type { ExtensionAPI, ExtensionCommandContext, Theme } from "@hassangameryt/piflow";
 
 export default function (pi: ExtensionAPI) {
 	pi.registerCommand("overlay-test", {

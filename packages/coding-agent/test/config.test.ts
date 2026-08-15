@@ -52,7 +52,7 @@ afterEach(() => {
 function createNpmPrefixInstall(template = "pi-prefix-"): { prefix: string; packageDir: string } {
 	const prefix = mkdtempSync(join(tmpdir(), template));
 	const root = join(prefix, "lib", "node_modules");
-	const scopeDir = join(root, "@hassan-mohiddin");
+	const scopeDir = join(root, "@hassangameryt");
 	const packageDir = join(scopeDir, "pi-coding-agent");
 	mkdirSync(packageDir, { recursive: true });
 	tempDir = prefix;
@@ -109,7 +109,7 @@ function createBunGlobalInstall(): { packageDir: string } {
 	const prefix = join(temp, ".bun");
 	const bunBin = join(prefix, "bin");
 	const root = join(prefix, "install", "global", "node_modules");
-	const scopeDir = join(root, "@hassan-mohiddin");
+	const scopeDir = join(root, "@hassangameryt");
 	const packageDir = join(scopeDir, "pi-coding-agent");
 	mkdirSync(packageDir, { recursive: true });
 	mkdirSync(bunBin, { recursive: true });
@@ -161,8 +161,8 @@ describe("detectInstallMethod", () => {
 		);
 
 		expect(detectInstallMethod()).toBe("pnpm");
-		expect(getUpdateInstruction("@hassan-mohiddin/piflow")).toBe(
-			"Run: pnpm install -g --ignore-scripts --config.minimumReleaseAge=0 @hassan-mohiddin/piflow",
+		expect(getUpdateInstruction("@hassangameryt/piflow")).toBe(
+			"Run: pnpm install -g --ignore-scripts --config.minimumReleaseAge=0 @hassangameryt/piflow",
 		);
 	});
 
@@ -170,16 +170,16 @@ describe("detectInstallMethod", () => {
 		setExecPath("/usr/local/bin/node");
 
 		expect(detectInstallMethod()).toBe("unknown");
-		expect(getSelfUpdateCommand("@hassan-mohiddin/piflow")).toBeUndefined();
-		expect(getUpdateInstruction("@hassan-mohiddin/piflow")).toBe(
-			"Update @hassan-mohiddin/piflow using the package manager, wrapper, or source checkout that provides this installation.",
+		expect(getSelfUpdateCommand("@hassangameryt/piflow")).toBeUndefined();
+		expect(getUpdateInstruction("@hassangameryt/piflow")).toBe(
+			"Update @hassangameryt/piflow using the package manager, wrapper, or source checkout that provides this installation.",
 		);
 	});
 
 	test("self-updates npm installs from custom prefixes", () => {
 		const { prefix } = createNpmPrefixInstall();
 
-		const command = getSelfUpdateCommand("@hassan-mohiddin/piflow");
+		const command = getSelfUpdateCommand("@hassangameryt/piflow");
 
 		expect(detectInstallMethod()).toBe("npm");
 		expect(command).toEqual({
@@ -191,18 +191,18 @@ describe("detectInstallMethod", () => {
 				"-g",
 				"--ignore-scripts",
 				"--min-release-age=0",
-				"@hassan-mohiddin/piflow",
+				"@hassangameryt/piflow",
 			],
-			display: `npm --prefix ${prefix} install -g --ignore-scripts --min-release-age=0 @hassan-mohiddin/piflow`,
+			display: `npm --prefix ${prefix} install -g --ignore-scripts --min-release-age=0 @hassangameryt/piflow`,
 		});
 	});
 
 	test("self-updates exact npm versions without uninstalling the current package", () => {
 		const { prefix } = createNpmPrefixInstall();
 
-		const command = getSelfUpdateCommand("@hassan-mohiddin/piflow", undefined, {
-			packageName: "@hassan-mohiddin/piflow",
-			installSpec: "@hassan-mohiddin/piflow@1.2.3",
+		const command = getSelfUpdateCommand("@hassangameryt/piflow", undefined, {
+			packageName: "@hassangameryt/piflow",
+			installSpec: "@hassangameryt/piflow@1.2.3",
 		});
 
 		expect(command).toEqual({
@@ -214,9 +214,9 @@ describe("detectInstallMethod", () => {
 				"-g",
 				"--ignore-scripts",
 				"--min-release-age=0",
-				"@hassan-mohiddin/piflow@1.2.3",
+				"@hassangameryt/piflow@1.2.3",
 			],
-			display: `npm --prefix ${prefix} install -g --ignore-scripts --min-release-age=0 @hassan-mohiddin/piflow@1.2.3`,
+			display: `npm --prefix ${prefix} install -g --ignore-scripts --min-release-age=0 @hassangameryt/piflow@1.2.3`,
 		});
 	});
 
@@ -247,7 +247,7 @@ describe("detectInstallMethod", () => {
 	test("self-update respects configured npmCommand", () => {
 		const { prefix } = createNpmPrefixInstall();
 
-		const command = getSelfUpdateCommand("@hassan-mohiddin/piflow", ["npm", "--prefix", prefix]);
+		const command = getSelfUpdateCommand("@hassangameryt/piflow", ["npm", "--prefix", prefix]);
 
 		expect(command).toEqual({
 			command: "npm",
@@ -258,16 +258,16 @@ describe("detectInstallMethod", () => {
 				"-g",
 				"--ignore-scripts",
 				"--min-release-age=0",
-				"@hassan-mohiddin/piflow",
+				"@hassangameryt/piflow",
 			],
-			display: `npm --prefix ${prefix} install -g --ignore-scripts --min-release-age=0 @hassan-mohiddin/piflow`,
+			display: `npm --prefix ${prefix} install -g --ignore-scripts --min-release-age=0 @hassangameryt/piflow`,
 		});
 	});
 
 	test("self-update treats empty npmCommand as unset", () => {
 		const { prefix } = createNpmPrefixInstall();
 
-		const command = getSelfUpdateCommand("@hassan-mohiddin/piflow", []);
+		const command = getSelfUpdateCommand("@hassangameryt/piflow", []);
 
 		expect(command?.args).toEqual([
 			"--prefix",
@@ -276,17 +276,17 @@ describe("detectInstallMethod", () => {
 			"-g",
 			"--ignore-scripts",
 			"--min-release-age=0",
-			"@hassan-mohiddin/piflow",
+			"@hassangameryt/piflow",
 		]);
 	});
 
 	test("quotes npm self-update display paths", () => {
 		const { prefix } = createNpmPrefixInstall("pi prefix ");
 
-		const command = getSelfUpdateCommand("@hassan-mohiddin/piflow");
+		const command = getSelfUpdateCommand("@hassangameryt/piflow");
 
 		expect(command?.display).toBe(
-			`npm --prefix "${prefix}" install -g --ignore-scripts --min-release-age=0 @hassan-mohiddin/piflow`,
+			`npm --prefix "${prefix}" install -g --ignore-scripts --min-release-age=0 @hassangameryt/piflow`,
 		);
 	});
 
@@ -296,21 +296,21 @@ describe("detectInstallMethod", () => {
 		setExecPath(`${packageDir}\\dist\\cli.js`);
 
 		expect(detectInstallMethod()).toBe("npm");
-		expect(getUpdateInstruction("@hassan-mohiddin/piflow")).toBe(
-			"Run: npm install -g --ignore-scripts --min-release-age=0 @hassan-mohiddin/piflow",
+		expect(getUpdateInstruction("@hassangameryt/piflow")).toBe(
+			"Run: npm install -g --ignore-scripts --min-release-age=0 @hassangameryt/piflow",
 		);
 	});
 
 	test("self-updates bun global installs from bun pm bin", () => {
 		createBunGlobalInstall();
 
-		const command = getSelfUpdateCommand("@hassan-mohiddin/piflow");
+		const command = getSelfUpdateCommand("@hassangameryt/piflow");
 
 		expect(detectInstallMethod()).toBe("bun");
 		expect(command).toEqual({
 			command: "bun",
-			args: ["install", "-g", "--ignore-scripts", "--minimum-release-age=0", "@hassan-mohiddin/piflow"],
-			display: "bun install -g --ignore-scripts --minimum-release-age=0 @hassan-mohiddin/piflow",
+			args: ["install", "-g", "--ignore-scripts", "--minimum-release-age=0", "@hassangameryt/piflow"],
+			display: "bun install -g --ignore-scripts --minimum-release-age=0 @hassangameryt/piflow",
 		});
 	});
 
@@ -344,7 +344,7 @@ describe("detectInstallMethod", () => {
 		const temp = mkdtempSync(join(tmpdir(), "pi-pnpm11-"));
 		const binDir = join(temp, "bin");
 		const root = join(temp, "Library", "pnpm", "global", "v11");
-		const packageName = "@hassan-mohiddin/piflow";
+		const packageName = "@hassangameryt/piflow";
 		const globalPackageDir = join(root, "11e9a", "node_modules", "@earendil-works", "pi-coding-agent");
 		const storePackageDir = join(
 			temp,
@@ -438,8 +438,8 @@ describe("detectInstallMethod", () => {
 		const { packageDir } = createNpmPrefixInstall();
 		chmodSync(packageDir, 0o500);
 
-		expect(getSelfUpdateCommand("@hassan-mohiddin/piflow")).toBeUndefined();
-		expect(getSelfUpdateUnavailableInstruction("@hassan-mohiddin/piflow")).toContain(
+		expect(getSelfUpdateCommand("@hassangameryt/piflow")).toBeUndefined();
+		expect(getSelfUpdateUnavailableInstruction("@hassangameryt/piflow")).toContain(
 			"the install path is not writable",
 		);
 	});

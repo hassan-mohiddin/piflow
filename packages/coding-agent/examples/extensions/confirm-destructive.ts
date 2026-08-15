@@ -5,7 +5,7 @@
  * Demonstrates how to cancel session events using the before_* events.
  */
 
-import type { ExtensionAPI, SessionBeforeSwitchEvent, SessionMessageEntry } from "@hassan-mohiddin/piflow";
+import type { ExtensionAPI, SessionBeforeSwitchEvent, SessionMessageEntry } from "@hassangameryt/piflow";
 
 export default function (pi: ExtensionAPI) {
 	pi.on("session_before_switch", async (event: SessionBeforeSwitchEvent, ctx) => {

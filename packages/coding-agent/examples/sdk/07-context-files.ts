@@ -4,7 +4,7 @@
  * Context files provide project-specific instructions loaded into the system prompt.
  */
 
-import { createAgentSession, DefaultResourceLoader, getAgentDir, SessionManager } from "@hassan-mohiddin/piflow";
+import { createAgentSession, DefaultResourceLoader, getAgentDir, SessionManager } from "@hassangameryt/piflow";
 
 // Disable context files entirely by returning an empty list in agentsFilesOverride.
 const loader = new DefaultResourceLoader({

@@ -26,8 +26,8 @@
  */
 
 import { Text } from "@earendil-works/pi-tui";
-import type { BashToolDetails, EditToolDetails, ExtensionAPI, ReadToolDetails } from "@hassan-mohiddin/piflow";
-import { createBashTool, createEditTool, createReadTool, createWriteTool } from "@hassan-mohiddin/piflow";
+import type { BashToolDetails, EditToolDetails, ExtensionAPI, ReadToolDetails } from "@hassangameryt/piflow";
+import { createBashTool, createEditTool, createReadTool, createWriteTool } from "@hassangameryt/piflow";
 
 export default function (pi: ExtensionAPI) {
 	const cwd = process.cwd();
