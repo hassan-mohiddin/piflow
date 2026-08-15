@@ -3,6 +3,7 @@ import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { Model } from "@earendil-works/pi-ai";
 import { getAgentDir } from "../config.ts";
 import { resolvePath } from "../utils/paths.ts";
+import { PIFLOW_EXTENSION_HOST_INFO } from "./extensions/host.ts";
 import type { InitialModelStateProvenance, SessionStartEvent, ToolDefinition } from "./extensions/index.ts";
 import { ModelRuntime } from "./model-runtime.ts";
 import {
@@ -157,6 +158,7 @@ export async function createAgentSessionServices(
 		cwd,
 		agentDir,
 		settingsManager,
+		extensionHost: PIFLOW_EXTENSION_HOST_INFO,
 	});
 	await resourceLoader.reload(options.resourceLoaderReloadOptions);
 

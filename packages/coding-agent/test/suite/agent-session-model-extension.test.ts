@@ -2,6 +2,7 @@ import type { AgentTool, ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall, type Model, type Usage } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ModelStateControlLease } from "../../src/core/extensions/types.ts";
 import type { BuildSystemPromptOptions, ExtensionAPI } from "../../src/index.ts";
 import { createHarness, getAssistantTexts, type Harness } from "./harness.ts";
 
@@ -73,6 +74,37 @@ describe("AgentSession model and extension characterization", () => {
 				.filter((entry) => entry.type === "model_change")
 				.map((entry) => `${entry.provider}/${entry.modelId}`),
 		).toEqual([`${nextModel.provider}/${nextModel.id}`]);
+	});
+
+	it("keeps direct SDK model and thinking changes session-only", async () => {
+		const harness = await createHarness({
+			models: [
+				{ id: "faux-1", name: "One", reasoning: true },
+				{ id: "faux-2", name: "Two", reasoning: true },
+			],
+			settings: {
+				defaultProvider: "faux",
+				defaultModel: "faux-1",
+				defaultThinkingLevel: "medium",
+			},
+		});
+		harnesses.push(harness);
+		const defaultsBefore = harness.settingsManager.getGlobalSettings();
+
+		await harness.session.setModel(harness.getModel("faux-2")!);
+		harness.session.setThinkingLevel("high");
+
+		expect(harness.settingsManager.getGlobalSettings()).toEqual(defaultsBefore);
+		expect(harness.session.model?.id).toBe("faux-2");
+		expect(harness.session.thinkingLevel).toBe("high");
+
+		await harness.session.setModelFromInteractive(harness.getModel("faux-1")!);
+		harness.session.setThinkingLevelFromInteractive("medium");
+		expect(harness.settingsManager.getGlobalSettings()).toMatchObject({
+			defaultProvider: "faux",
+			defaultModel: "faux-1",
+			defaultThinkingLevel: "medium",
+		});
 	});
 
 	it("exposes durable extension entries without publishing after persistence failure", async () => {
@@ -157,6 +189,129 @@ describe("AgentSession model and extension characterization", () => {
 			current: { model: secondModel, thinkingLevel: harness.session.thinkingLevel },
 		});
 		await acquired.lease.release();
+	});
+
+	it("rejects model-state lease use from another extension activation", async () => {
+		let parentApi: ExtensionAPI | undefined;
+		let parentLease: ModelStateControlLease | undefined;
+		let childStarted = false;
+		let childError: unknown;
+		let childSetterError: unknown;
+		const parent = await createHarness({
+			extensionFactories: [
+				(pi) => {
+					parentApi = pi;
+				},
+			],
+		});
+		const child = await createHarness({
+			extensionFactories: [
+				(pi) => {
+					pi.on("session_start", async () => {
+						childStarted = true;
+						if (!parentLease) return;
+						try {
+							await parentLease.setState({ provider: "faux", modelId: "faux-1", thinkingLevel: "high" });
+						} catch (error) {
+							childError = error;
+						}
+						try {
+							await parentApi!.setModel(parent.getModel("faux-1")!);
+						} catch (error) {
+							childSetterError = error;
+						}
+					});
+				},
+			],
+		});
+		harnesses.push(parent, child);
+
+		try {
+			await parent.session.bindExtensions({});
+			const acquired = await parentApi!.acquireModelStateControl({ label: "parent routing" });
+			expect(acquired.status).toBe("acquired");
+			if (acquired.status !== "acquired") return;
+			parentLease = acquired.lease;
+
+			await child.session.bindExtensions({});
+
+			expect(childStarted).toBe(true);
+			expect(childError).toMatchObject({
+				message: "Extension capability belongs to a different active session or extension activation",
+			});
+			expect(childSetterError).toMatchObject({
+				message: "Extension capability belongs to a different active session or extension activation",
+			});
+			expect(parent.session.model?.id).toBe("faux-1");
+			await parentLease.release();
+		} finally {
+			parentLease = undefined;
+		}
+	});
+
+	it("rejects cross-activation capability use during extension factory execution", async () => {
+		let parentApi: ExtensionAPI | undefined;
+		let childError: unknown;
+		const parent = await createHarness({
+			models: [
+				{ id: "faux-1", name: "One", reasoning: true },
+				{ id: "faux-2", name: "Two", reasoning: true },
+			],
+			extensionFactories: [
+				(pi) => {
+					parentApi = pi;
+				},
+			],
+		});
+		harnesses.push(parent);
+		await parent.session.bindExtensions({});
+
+		const child = await createHarness({
+			extensionFactories: [
+				async () => {
+					try {
+						await parentApi!.setModel(parent.getModel("faux-2")!);
+					} catch (error) {
+						childError = error;
+					}
+				},
+			],
+		});
+		harnesses.push(child);
+
+		expect(childError).toMatchObject({
+			message: "Extension capability belongs to a different active session or extension activation",
+		});
+		expect(parent.session.model?.id).toBe("faux-1");
+	});
+
+	it("keeps extension model changes session-scoped and records their origin", async () => {
+		let extensionApi: ExtensionAPI | undefined;
+		const harness = await createHarness({
+			models: [
+				{ id: "faux-1", name: "One", reasoning: true },
+				{ id: "faux-2", name: "Two", reasoning: true },
+			],
+			extensionFactories: [
+				(pi) => {
+					extensionApi = pi;
+				},
+			],
+		});
+		harnesses.push(harness);
+		await harness.session.bindExtensions({});
+		const defaultsBefore = harness.settingsManager.getGlobalSettings();
+
+		await extensionApi!.setModel(harness.getModel("faux-2")!);
+		extensionApi!.setThinkingLevel("high");
+
+		expect(harness.settingsManager.getGlobalSettings()).toEqual(defaultsBefore);
+		expect(harness.sessionManager.getEntries().at(-1)).toMatchObject({
+			type: "model_state_change",
+			provider: "faux",
+			modelId: "faux-2",
+			origin: { kind: "extension", extensionPath: expect.any(String) },
+		});
 	});
 
 	it("reconciles an unleased registry replacement through a model-state transition", async () => {

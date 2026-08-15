@@ -111,6 +111,8 @@ interface AgentSession {
 }
 ```
 
+The SDK model controls above change the active session only; they do not rewrite future-session defaults. Explicit interactive, RPC, and remote host controls use separate host-owned paths when changing saved defaults. Model-state transitions emit host-assigned provenance and are persisted as complete model/thinking pairs.
+
 Session replacement APIs such as new-session, resume, fork, and import live on `AgentSessionRuntime`, not on `AgentSession`.
 
 ### createAgentSessionRuntime() and AgentSessionRuntime

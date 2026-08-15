@@ -1213,6 +1213,15 @@ export interface ResolvedCommand extends RegisteredCommand {
 // Extension API
 // ============================================================================
 
+/** Immutable host identity and complete capability metadata available during extension loading. */
+export interface ExtensionHostInfo {
+	readonly distribution: {
+		readonly id: string;
+		readonly version: string;
+	};
+	readonly capabilities: Readonly<Record<string, number>>;
+}
+
 /** Handler function type for events */
 // biome-ignore lint/suspicious/noConfusingVoidType: void allows bare return statements
 export type ExtensionHandler<E, R = undefined> = (event: E, ctx: ExtensionContext) => Promise<R | void> | R | void;
@@ -1221,6 +1230,9 @@ export type ExtensionHandler<E, R = undefined> = (event: E, ctx: ExtensionContex
  * ExtensionAPI passed to extension factory functions.
  */
 export interface ExtensionAPI {
+	/** Host-issued identity and capability metadata, when supplied by the host. */
+	readonly host?: ExtensionHostInfo;
+
 	// =========================================================================
 	// Event Subscription
 	// =========================================================================
@@ -1378,16 +1390,16 @@ export interface ExtensionAPI {
 	// Model and Thinking Level
 	// =========================================================================
 
-	/** Set the current model. Returns false if no API key available. */
+	/** Set the current session model without changing future-session defaults. Returns false if no API key is available. */
 	setModel(model: Model<any>): Promise<boolean>;
 
 	/** Acquire exclusive ownership of supported session model-state transitions. */
 	acquireModelStateControl(options: ModelStateControlOptions): Promise<ModelStateControlAcquisition>;
 
-	/** Get current thinking level. */
+	/** Get the current session thinking level. */
 	getThinkingLevel(): ThinkingLevel;
 
-	/** Set thinking level (clamped to model capabilities). */
+	/** Set the session thinking level without changing future-session defaults (clamped to model capabilities). */
 	setThinkingLevel(level: ThinkingLevel): void;
 
 	// =========================================================================
@@ -1687,6 +1699,7 @@ export type ModelStateControlAcquisition =
 export type AcquireModelStateControlHandler = (
 	options: ModelStateControlOptions,
 	extensionPath: string,
+	activationId?: symbol,
 ) => Promise<ModelStateControlAcquisition>;
 
 export type GetThinkingLevelHandler = () => ThinkingLevel;
@@ -1700,6 +1713,8 @@ export type SetLabelHandler = (entryId: string, label: string | undefined) => vo
  * Contains flag values (defaults set during registration, CLI values set after).
  */
 export interface ExtensionRuntimeState {
+	/** Unforgeable identity for this loaded extension runtime activation. */
+	activationId: symbol;
 	flagValues: Map<string, boolean | string>;
 	/** Legacy provider-config registrations queued during extension loading, processed when runner binds. */
 	pendingProviderRegistrations: Array<{ name: string; config: ProviderConfig; extensionPath: string }>;

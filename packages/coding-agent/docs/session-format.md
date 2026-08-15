@@ -228,10 +228,10 @@ Emitted when the user changes the thinking/reasoning level.
 
 ### ModelStateChangeEntry
 
-Emitted for a session-only transition that changes the model and thinking level as one state change. Unlike the legacy `model_change` and `thinking_level_change` entries, it stores the complete pair so replay cannot observe a mixed model/thinking state. A bounded opaque `correlationId` may identify the prepared domain intent that led to the transition; it grants no authority.
+Emitted for a session-only transition that changes the model and thinking level as one state change. Unlike the legacy `model_change` and `thinking_level_change` entries, it stores the complete pair so replay cannot observe a mixed model/thinking state. A bounded opaque `correlationId` may identify the prepared domain intent that led to the transition; it grants no authority. New entries also persist host-assigned `origin` provenance. Older entries without `origin` remain readable; consumers should treat the missing origin as `unknown`.
 
 ```json
-{"type":"model_state_change","id":"f6g7h8i9","parentId":"e5f6g7h8","timestamp":"2024-12-03T14:07:00.000Z","provider":"anthropic","modelId":"claude-opus","thinkingLevel":"max","correlationId":"routing-intent-1"}
+{"type":"model_state_change","id":"f6g7h8i9","parentId":"e5f6g7h8","timestamp":"2024-12-03T14:07:00.000Z","provider":"anthropic","modelId":"claude-opus","thinkingLevel":"max","correlationId":"routing-intent-1","origin":{"kind":"extension","extensionPath":"/path/to/extension.ts"}}
 ```
 
 ### CompactionEntry

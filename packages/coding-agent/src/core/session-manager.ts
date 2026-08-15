@@ -19,6 +19,7 @@ import { createInterface } from "readline";
 import { StringDecoder } from "string_decoder";
 import { getAgentDir as getDefaultAgentDir, getSessionsDir } from "../config.ts";
 import { normalizePath, resolvePath } from "../utils/paths.ts";
+import type { ModelStateOrigin } from "./extensions/types.ts";
 import {
 	type BashExecutionMessage,
 	type CustomMessage,
@@ -74,6 +75,7 @@ export interface ModelStateChangeEntry extends SessionEntryBase {
 	modelId: string;
 	thinkingLevel: string;
 	correlationId?: string;
+	origin?: ModelStateOrigin;
 }
 
 export interface CompactionEntry<T = unknown> extends SessionEntryBase {
@@ -1117,7 +1119,13 @@ export class SessionManager {
 	}
 
 	/** Append a complete model and thinking-level change as one session transition. */
-	appendModelStateChange(provider: string, modelId: string, thinkingLevel: string, correlationId?: string): string {
+	appendModelStateChange(
+		provider: string,
+		modelId: string,
+		thinkingLevel: string,
+		correlationId?: string,
+		origin?: ModelStateOrigin,
+	): string {
 		if (
 			correlationId !== undefined &&
 			(typeof correlationId !== "string" || correlationId.length > MAX_CORRELATION_ID_LENGTH)
@@ -1134,6 +1142,7 @@ export class SessionManager {
 			modelId,
 			thinkingLevel,
 			...(correlationId === undefined ? {} : { correlationId }),
+			...(origin === undefined ? {} : { origin }),
 		};
 		this._appendEntryAfterPersist(entry, correlationId !== undefined);
 		return entry.id;

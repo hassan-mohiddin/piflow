@@ -16,6 +16,7 @@ import {
 	type SelfUpdatePackageTarget,
 	VERSION,
 } from "./config.ts";
+import { PIFLOW_EXTENSION_HOST_INFO } from "./core/extensions/host.ts";
 import type { InlineExtension } from "./core/extensions/types.ts";
 import { ModelRuntime } from "./core/model-runtime.ts";
 import { DefaultPackageManager } from "./core/package-manager.ts";
@@ -578,6 +579,7 @@ async function createCommandSettingsManager(options: {
 					agentDir: options.agentDir,
 					settingsManager,
 					extensionFactories: options.extensionFactories,
+					extensionHost: PIFLOW_EXTENSION_HOST_INFO,
 				}).loadProjectTrustExtensions()
 			: undefined;
 	for (const error of extensionsResult?.errors ?? []) {

@@ -135,6 +135,40 @@ describe("AgentSession dynamic provider registration", () => {
 		session.dispose();
 	});
 
+	it("applies input-time registerProvider overrides before the next agent run", async () => {
+		const session = await createSession([
+			(pi) => {
+				pi.on("input", () => {
+					pi.registerProvider("anthropic", { baseUrl: "http://localhost:8080/input" });
+				});
+			},
+		]);
+
+		await session.bindExtensions({});
+
+		expect(await capturePromptBaseUrl(session)).toBe("http://localhost:8080/input");
+		expect(session.model?.baseUrl).toBe("http://localhost:8080/input");
+
+		session.dispose();
+	});
+
+	it("applies before_agent_start registerProvider overrides before streaming", async () => {
+		const session = await createSession([
+			(pi) => {
+				pi.on("before_agent_start", () => {
+					pi.registerProvider("anthropic", { baseUrl: "http://localhost:8080/before-agent-start" });
+				});
+			},
+		]);
+
+		await session.bindExtensions({});
+
+		expect(await capturePromptBaseUrl(session)).toBe("http://localhost:8080/before-agent-start");
+		expect(session.model?.baseUrl).toBe("http://localhost:8080/before-agent-start");
+
+		session.dispose();
+	});
+
 	it("applies command-time registerProvider overrides without reload", async () => {
 		const session = await createSession([
 			(pi) => {

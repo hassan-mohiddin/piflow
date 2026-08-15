@@ -32,11 +32,13 @@ import { execCommand } from "../exec.ts";
 import { readPiManifest } from "../pi-manifest.ts";
 import { createSyntheticSourceInfo } from "../source-info.ts";
 import { time } from "../timings.ts";
+import { assertExtensionActivationOwner, runWithExtensionActivation } from "./invocation-context.ts";
 import type {
 	EntryRenderer,
 	Extension,
 	ExtensionAPI,
 	ExtensionFactory,
+	ExtensionHostInfo,
 	ExtensionRuntime,
 	LoadExtensionsResult,
 	MarkdownTransformer,
@@ -176,14 +178,17 @@ export function createExtensionRuntime(): ExtensionRuntime {
 		throw new Error("Extension runtime not initialized. Action methods cannot be called during extension loading.");
 	};
 	const state: { staleMessage?: string } = {};
+	const activationId = Symbol("extension-activation");
 	const eventBusUnsubscribers = new Set<() => void>();
 	const assertActive = () => {
 		if (state.staleMessage) {
 			throw new Error(state.staleMessage);
 		}
+		assertExtensionActivationOwner(activationId);
 	};
 
 	const runtime: ExtensionRuntime = {
+		activationId,
 		sendMessage: notInitialized,
 		sendUserMessage: notInitialized,
 		appendEntry: notInitialized,
@@ -253,6 +258,7 @@ function createExtensionAPI(
 	runtime: ExtensionRuntime,
 	cwd: string,
 	eventBus: EventBus,
+	hostInfo?: ExtensionHostInfo,
 ): ExtensionAPI {
 	const api = {
 		// Registration methods - write to extension
@@ -394,7 +400,7 @@ function createExtensionAPI(
 
 		acquireModelStateControl(options) {
 			runtime.assertActive();
-			return runtime.acquireModelStateControl(options, extension.path);
+			return runtime.acquireModelStateControl(options, extension.path, runtime.activationId);
 		},
 
 		getThinkingLevel() {
@@ -429,10 +435,18 @@ function createExtensionAPI(
 			},
 			on(channel, handler) {
 				runtime.assertActive();
-				return runtime.trackEventBusSubscription(eventBus.on(channel, handler));
+				return runtime.trackEventBusSubscription(
+					eventBus.on(channel, (data) => runWithExtensionActivation(runtime.activationId, () => handler(data))),
+				);
 			},
 		},
 	} as ExtensionAPI;
+
+	Object.defineProperty(api, "host", {
+		configurable: false,
+		enumerable: true,
+		get: () => hostInfo,
+	});
 
 	return api;
 }
@@ -505,6 +519,7 @@ async function loadExtension(
 	eventBus: EventBus,
 	runtime: ExtensionRuntime,
 	cacheToken?: ExtensionCacheToken,
+	hostInfo?: ExtensionHostInfo,
 ): Promise<{ extension: Extension | null; error: string | null }> {
 	const resolvedPath = resolvePath(extensionPath, cwd, { normalizeUnicodeSpaces: true });
 
@@ -516,8 +531,8 @@ async function loadExtension(
 		}
 
 		const extension = createExtension(extensionPath, resolvedPath);
-		const api = createExtensionAPI(extension, runtime, cwd, eventBus);
-		await factory(api);
+		const api = createExtensionAPI(extension, runtime, cwd, eventBus, hostInfo);
+		await runWithExtensionActivation(runtime.activationId, () => factory(api));
 		time(`${extensionPath} factory`, "extensions");
 
 		return { extension, error: null };
@@ -536,11 +551,12 @@ export async function loadExtensionFromFactory(
 	eventBus: EventBus,
 	runtime: ExtensionRuntime,
 	extensionPath = "<inline>",
+	hostInfo?: ExtensionHostInfo,
 ): Promise<Extension> {
 	const extension = createExtension(extensionPath, extensionPath);
 	const resolvedCwd = resolvePath(cwd);
-	const api = createExtensionAPI(extension, runtime, resolvedCwd, eventBus);
-	await factory(api);
+	const api = createExtensionAPI(extension, runtime, resolvedCwd, eventBus, hostInfo);
+	await runWithExtensionActivation(runtime.activationId, () => factory(api));
 	time(`${extensionPath} factory`, "extensions");
 	return extension;
 }
@@ -554,6 +570,7 @@ async function loadExtensionsInternal(
 	eventBus?: EventBus,
 	runtime?: ExtensionRuntime,
 	useCache = false,
+	hostInfo?: ExtensionHostInfo,
 ): Promise<LoadExtensionsResult> {
 	const extensions: Extension[] = [];
 	const errors: Array<{ path: string; error: string }> = [];
@@ -569,6 +586,7 @@ async function loadExtensionsInternal(
 			resolvedEventBus,
 			resolvedRuntime,
 			cacheToken,
+			hostInfo,
 		);
 
 		if (error) {
@@ -593,8 +611,9 @@ export async function loadExtensions(
 	cwd: string,
 	eventBus?: EventBus,
 	runtime?: ExtensionRuntime,
+	hostInfo?: ExtensionHostInfo,
 ): Promise<LoadExtensionsResult> {
-	return loadExtensionsInternal(paths, cwd, eventBus, runtime);
+	return loadExtensionsInternal(paths, cwd, eventBus, runtime, false, hostInfo);
 }
 
 export async function loadExtensionsCached(
@@ -602,8 +621,9 @@ export async function loadExtensionsCached(
 	cwd: string,
 	eventBus?: EventBus,
 	runtime?: ExtensionRuntime,
+	hostInfo?: ExtensionHostInfo,
 ): Promise<LoadExtensionsResult> {
-	return loadExtensionsInternal(paths, cwd, eventBus, runtime, true);
+	return loadExtensionsInternal(paths, cwd, eventBus, runtime, true, hostInfo);
 }
 
 function isExtensionFile(name: string): boolean {
@@ -703,6 +723,7 @@ export async function discoverAndLoadExtensions(
 	cwd: string,
 	agentDir: string = getAgentDir(),
 	eventBus?: EventBus,
+	hostInfo?: ExtensionHostInfo,
 ): Promise<LoadExtensionsResult> {
 	const resolvedCwd = resolvePath(cwd);
 	const resolvedAgentDir = resolvePath(agentDir);
@@ -745,5 +766,5 @@ export async function discoverAndLoadExtensions(
 		addPaths([resolved]);
 	}
 
-	return loadExtensions(allPaths, resolvedCwd, eventBus);
+	return loadExtensions(allPaths, resolvedCwd, eventBus, undefined, hostInfo);
 }

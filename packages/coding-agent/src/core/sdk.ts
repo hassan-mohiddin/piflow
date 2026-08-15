@@ -6,6 +6,7 @@ import { resolvePath } from "../utils/paths.ts";
 import { AgentSession } from "./agent-session.ts";
 import { formatNoModelsAvailableMessage } from "./auth-guidance.ts";
 import { DEFAULT_THINKING_LEVEL } from "./defaults.ts";
+import { PIFLOW_EXTENSION_HOST_INFO } from "./extensions/host.ts";
 import type {
 	ExtensionRunner,
 	InitialModelStateProvenance,
@@ -202,7 +203,12 @@ async function createAgentSessionInternal(
 	const sessionManager = options.sessionManager ?? SessionManager.create(cwd, getDefaultSessionDir(cwd, agentDir));
 
 	if (!resourceLoader) {
-		resourceLoader = new DefaultResourceLoader({ cwd, agentDir, settingsManager });
+		resourceLoader = new DefaultResourceLoader({
+			cwd,
+			agentDir,
+			settingsManager,
+			extensionHost: PIFLOW_EXTENSION_HOST_INFO,
+		});
 		await resourceLoader.reload();
 		time("resourceLoader.reload");
 	}
@@ -452,6 +458,7 @@ async function createAgentSessionInternal(
 		sessionStartEvent,
 	});
 	const extensionsResult = resourceLoader.getExtensions();
+	await session.waitForModelCatalogReconciliation();
 
 	return {
 		session,

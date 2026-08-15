@@ -116,7 +116,8 @@ describe("SessionManager append and tree traversal", () => {
 				const session = SessionManager.create(tempDir, tempDir);
 				session.appendMessage(userMsg("hello"));
 				session.appendMessage(assistantMsg("response"));
-				session.appendModelStateChange("provider-b", "model-b", "high", "routing-intent-2");
+				const origin = { kind: "extension", extensionPath: "/extensions/routing.ts" } as const;
+				session.appendModelStateChange("provider-b", "model-b", "high", "routing-intent-2", origin);
 				const file = session.getSessionFile();
 				expect(file).toBeDefined();
 
@@ -131,6 +132,7 @@ describe("SessionManager append and tree traversal", () => {
 					modelId: "model-b",
 					thinkingLevel: "high",
 					correlationId: "routing-intent-2",
+					origin,
 				});
 			} finally {
 				rmSync(tempDir, { recursive: true, force: true });

@@ -180,6 +180,18 @@ Extensions are loaded via [jiti](https://github.com/unjs/jiti), so TypeScript wo
 
 If the factory returns a `Promise`, pi awaits it before continuing startup. That means async initialization completes before `session_start`, before `resources_discover`, and before provider registrations queued via `pi.registerProvider()` are flushed.
 
+### Host identity and capabilities
+
+`pi.host` is optional host-issued metadata available while the factory runs. It contains a distribution ID and version plus versioned complete capabilities:
+
+```typescript
+if (pi.host?.distribution.id === "piflow" && pi.host.capabilities.sessionModelStateControl === 1) {
+  // Register behavior that requires PiFlow's complete model-state contract.
+}
+```
+
+The host constructs this descriptor before extension loading. Extensions must not infer distribution identity from environment variables, executable names, package paths, or config directories. When no descriptor is supplied, treat the host as unknown and fail closed for host-specific behavior. The descriptor and its nested values are read-only at runtime.
+
 ### Async factory functions
 
 Use an async factory for one-time startup work such as fetching remote configuration or dynamically discovering available models.
@@ -714,7 +726,7 @@ Header availability depends on provider and transport. Providers that abstract H
 
 #### model_state_change
 
-Fired after a supported model/thinking pair transition commits. The event is coherent: `previous` and `current` each contain the complete `{ model, thinkingLevel }` pair, and `origin` is host-assigned (`interactive`, `rpc`, `remote`, `sdk`, `extension`, or `session`).
+Fired after a supported model/thinking pair transition commits. The event is coherent: `previous` and `current` each contain the complete `{ model, thinkingLevel }` pair, and `origin` is host-assigned (`interactive`, `rpc`, `remote`, `sdk`, `extension`, or `session`). New `model_state_change` session entries persist this origin; consumers should treat older entries without it as `unknown`.
 
 ```typescript
 pi.on("model_state_change", (event) => {
@@ -1709,7 +1721,7 @@ Typical `sourceInfo.source` values:
 
 ### pi.setModel(model)
 
-Set the current model. Returns `false` if no API key is available for the model. See [models.md](models.md) for configuring custom models.
+Set the current model for this session. Returns `false` if no API key is available for the model. Extension-originated changes do not rewrite the future-session default; explicit interactive, RPC, or remote controls own default persistence. See [models.md](models.md) for configuring custom models. An extension API captured from another active session or extension activation fails closed.
 
 ```typescript
 const model = ctx.modelRegistry.find("anthropic", "claude-sonnet-4-5");
@@ -1723,7 +1735,7 @@ if (model) {
 
 ### pi.acquireModelStateControl(options)
 
-Acquire exclusive ownership of supported session model/thinking controls. The returned lease is the only extension capability that can apply a complete session pair without changing global defaults. Acquisition returns `acquired`, `conflict`, or `busy`; the lease exposes `setState({ provider, modelId, thinkingLevel, correlationId? })` and `release()`.
+Acquire exclusive ownership of supported session model/thinking controls. The returned lease is the only extension capability that can apply a complete session pair without changing global defaults. The lease is bound to the active extension activation and session; using it from another activation fails closed. Acquisition returns `acquired`, `conflict`, or `busy`; the lease exposes `setState({ provider, modelId, thinkingLevel, correlationId? })` and `release()`.
 
 While another extension owns the lease, ordinary `pi.setModel()`, `pi.setThinkingLevel()`, and host UI/RPC controls are rejected with `ModelStateControlError`. The error carries the owner, host-assigned origin, requested pair, and current pair. The lease transition result also has bounded `applied`, `unchanged`, and `rejected` outcomes; blocked compatibility calls never persist or publish state. The host persists one combined session entry before publishing either field. The optional opaque correlation ID is bounded to 256 characters and is for durable intent matching only.
 
@@ -1745,7 +1757,7 @@ Provider/catalog refreshes may continue while leased, but active-session descrip
 
 ### pi.getThinkingLevel() / pi.setThinkingLevel(level)
 
-Get or set the thinking level. Level is clamped to model capabilities (non-reasoning models always use "off"). Changes emit `thinking_level_select`.
+Get or set the session's thinking level. Level is clamped to model capabilities (non-reasoning models always use "off"). Extension-originated changes do not update the future-session default. Changes emit `thinking_level_select` and persist host-assigned model-state provenance.
 
 ```typescript
 const current = pi.getThinkingLevel();  // "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"

@@ -88,6 +88,7 @@ export type {
 	ExtensionFactory,
 	ExtensionFlag,
 	ExtensionHandler,
+	ExtensionHostInfo,
 	ExtensionRuntime,
 	ExtensionShortcut,
 	ExtensionUIContext,
