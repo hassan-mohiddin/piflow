@@ -6,8 +6,6 @@
   <a href="https://www.npmjs.com/package/@hassangameryt/piflow"><img alt="npm" src="https://img.shields.io/npm/v/@hassangameryt/piflow?style=flat-square" /></a>
 </p>
 
-> New issues and PRs from new contributors are auto-closed by default. Maintainers review auto-closed issues daily. See [CONTRIBUTING.md](CONTRIBUTING.md).
-
 # PiFlow Agent Harness
 
 PiFlow is an independently released coding-agent CLI built from the PiFlow upstream project. It keeps upstream library package identities while owning its launcher, state, synchronization, and release artifacts.

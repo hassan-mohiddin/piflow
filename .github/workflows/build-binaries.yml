@@ -75,6 +75,23 @@ jobs:
             --offline-model-data \
             --out "${GITHUB_WORKSPACE}/packages/coding-agent/binaries"
 
+      - name: Smoke host-compatible Linux x64 binary
+        run: |
+          set -euo pipefail
+
+          smoke_root="$(mktemp -d)"
+          trap 'rm -rf "${smoke_root}"' EXIT
+          export HOME="${smoke_root}/home"
+          export XDG_CONFIG_HOME="${HOME}/.config"
+          export XDG_CACHE_HOME="${smoke_root}/cache"
+          export PIFLOW_CODING_AGENT_DIR="${smoke_root}/state/agent"
+          mkdir -p "${HOME}" "${XDG_CONFIG_HOME}" "${XDG_CACHE_HOME}" "${PIFLOW_CODING_AGENT_DIR}"
+
+          binary="packages/coding-agent/binaries/linux-x64/piflow"
+          "${binary}" --version
+          "${binary}" --help
+          "${binary}" --list-models
+
       - name: Prepare GitHub release payload
         run: |
           set -euo pipefail
@@ -262,7 +279,10 @@ jobs:
         run: npm run check
 
       - name: Test
-        run: npm test
+        run: ./test.sh
+
+      - name: Verify published package boundary
+        run: npm run verify:package-consumer
 
       - name: Upgrade npm for trusted publishing
         run: |

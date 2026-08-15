@@ -16,17 +16,17 @@ function createBuiltInTools() {
 }
 
 describe("experimental strict built-in tools", () => {
-	const originalPiExperimental = process.env.PI_EXPERIMENTAL;
+	const originalPiFlowExperimental = process.env.PIFLOW_EXPERIMENTAL;
 
 	afterEach(() => {
-		if (originalPiExperimental === undefined) delete process.env.PI_EXPERIMENTAL;
-		else process.env.PI_EXPERIMENTAL = originalPiExperimental;
+		if (originalPiFlowExperimental === undefined) delete process.env.PIFLOW_EXPERIMENTAL;
+		else process.env.PIFLOW_EXPERIMENTAL = originalPiFlowExperimental;
 	});
 
 	it("only enables strict-prefer sampling in experimental mode", () => {
-		delete process.env.PI_EXPERIMENTAL;
+		delete process.env.PIFLOW_EXPERIMENTAL;
 		const normalTools = createBuiltInTools();
-		process.env.PI_EXPERIMENTAL = "1";
+		process.env.PIFLOW_EXPERIMENTAL = "1";
 		const experimentalTools = createBuiltInTools();
 
 		for (const [index, tool] of experimentalTools.entries()) {

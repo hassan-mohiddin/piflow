@@ -1,10 +1,25 @@
+import { InMemoryModelsStore, type Model } from "@earendil-works/pi-ai";
 import { complete, resetApiProviders } from "@earendil-works/pi-ai/compat";
+import { cloudflareAIGatewayProvider } from "@earendil-works/pi-ai/providers/cloudflare-ai-gateway";
 import { describe, expect, it, vi } from "vitest";
 import { AuthStorage } from "../src/core/auth-storage.ts";
 import { ModelRegistry } from "../src/core/model-registry.ts";
 import { ModelRuntime } from "../src/core/model-runtime.ts";
 
 const openAIState = vi.hoisted(() => ({ clientOptions: undefined as unknown }));
+const CLOUDFLARE_FIXTURE_MODEL_ID = "workers-ai/test-model";
+const cloudflareFixtureModel: Model<"openai-completions"> = {
+	id: CLOUDFLARE_FIXTURE_MODEL_ID,
+	name: "Cloudflare compatibility fixture",
+	api: "openai-completions",
+	provider: "cloudflare-ai-gateway",
+	baseUrl: "https://gateway.ai.cloudflare.com/v1/{CLOUDFLARE_ACCOUNT_ID}/{CLOUDFLARE_GATEWAY_ID}/compat",
+	reasoning: false,
+	input: ["text"],
+	cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+	contextWindow: 4096,
+	maxTokens: 1024,
+};
 
 vi.mock("openai", () => {
 	class FakeOpenAI {
@@ -52,14 +67,21 @@ async function createCloudflareRuntime(): Promise<{ modelRuntime: ModelRuntime; 
 			CLOUDFLARE_GATEWAY_ID: "test-gateway",
 		},
 	}));
-	const modelRuntime = await ModelRuntime.create({ credentials: authStorage, modelsPath: null });
+	const modelRuntime = await ModelRuntime.create({
+		credentials: authStorage,
+		modelsPath: null,
+		modelsStore: new InMemoryModelsStore(),
+		allowModelNetwork: false,
+	});
+	const cloudflareProvider = cloudflareAIGatewayProvider();
+	modelRuntime.registerNativeProvider({ ...cloudflareProvider, getModels: () => [cloudflareFixtureModel] });
 	return { modelRuntime, modelRegistry: new ModelRegistry(modelRuntime) };
 }
 
 describe("ModelRegistry Cloudflare compat streaming", () => {
 	it("materializes the Cloudflare endpoint through ModelRuntime streaming", async () => {
 		const { modelRuntime } = await createCloudflareRuntime();
-		const model = modelRuntime.getModel("cloudflare-ai-gateway", "workers-ai/@cf/moonshotai/kimi-k2.5");
+		const model = modelRuntime.getModel("cloudflare-ai-gateway", CLOUDFLARE_FIXTURE_MODEL_ID);
 		expect(model).toBeDefined();
 
 		resetApiProviders();
@@ -75,7 +97,7 @@ describe("ModelRegistry Cloudflare compat streaming", () => {
 
 	it("materializes the Cloudflare endpoint after extension-style auth resolution", async () => {
 		const { modelRegistry } = await createCloudflareRuntime();
-		const model = modelRegistry.find("cloudflare-ai-gateway", "workers-ai/@cf/moonshotai/kimi-k2.5");
+		const model = modelRegistry.find("cloudflare-ai-gateway", CLOUDFLARE_FIXTURE_MODEL_ID);
 		expect(model).toBeDefined();
 
 		resetApiProviders();

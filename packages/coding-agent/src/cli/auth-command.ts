@@ -15,9 +15,9 @@ export interface AuthCommand {
 export class AuthCommandError extends Error {}
 
 const AUTH_COMMAND_USAGE: Record<AuthCommandKind, string> = {
-	check: "pi auth check --provider <provider> [--json] [--credentials] [--no-refresh]",
-	api_key: "pi auth print-api-key --provider <provider> [--model <model>]",
-	bearer_token: "pi auth print-bearer-token --provider <provider> [--model <model>] [--min-expiry <duration>]",
+	check: "piflow auth check --provider <provider> [--json] [--credentials] [--no-refresh]",
+	api_key: "piflow auth print-api-key --provider <provider> [--model <model>]",
+	bearer_token: "piflow auth print-bearer-token --provider <provider> [--model <model>] [--min-expiry <duration>]",
 };
 
 export function getAuthCommandName(kind: AuthCommandKind): string {
@@ -37,9 +37,9 @@ export function isAuthCommandHelp(args: string[]): boolean {
 
 export function printAuthCommandHelp(): void {
 	console.log(`Usage:
-  pi auth print-api-key [--provider <provider>] [--model <model>]
-  pi auth print-bearer-token [--provider <provider>] [--model <model>] [--min-expiry <duration>]
-  pi auth check [--provider <provider>] [--model <model>] [--json] [--credentials] [--no-refresh]
+  piflow auth print-api-key [--provider <provider>] [--model <model>]
+  piflow auth print-bearer-token [--provider <provider>] [--model <model>] [--min-expiry <duration>]
+  piflow auth check [--provider <provider>] [--model <model>] [--json] [--credentials] [--no-refresh]
 
 Auth commands require at least one of --provider or --model. Checks refresh expired OAuth credentials by default; --no-refresh prevents this. --credentials emits the credential, or includes it in JSON output.`);
 }
@@ -57,7 +57,7 @@ export function parseAuthCommand(args: string[]): AuthCommand | undefined {
 					: undefined;
 	if (!kind) {
 		throw new AuthCommandError(
-			`Unknown auth command "${args[1] ?? ""}". Use "pi auth print-api-key", "pi auth print-bearer-token", or "pi auth check".`,
+			`Unknown auth command "${args[1] ?? ""}". Use "piflow auth print-api-key", "piflow auth print-bearer-token", or "piflow auth check".`,
 		);
 	}
 
