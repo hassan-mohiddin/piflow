@@ -39,6 +39,12 @@
 - For ad-hoc scripts, `write` them to a temp file (e.g. `/tmp`), run, edit if needed, remove when done. Don't embed multi-line scripts in `bash` commands.
 - Never commit unless the user asks.
 
+## Freeflow Development Integration
+
+When exercising Freeflow locally from PiFlow, consume a committed Freeflow snapshot. In the Freeflow repository, refresh it with `npm run snapshot:refresh`; do not treat the Freeflow working tree as a production package source. Freeflow snapshots are development-only and independent from PiFlow's host release/update channel.
+
+Use PiFlow's released or `piflow:dev` launcher for host behavior. Clean-install tests should use temporary state and package-cache roots; do not delete official Pi state, credentials, sessions, or migration rollback evidence as a substitute for clean-install evidence. Freeflow owns routing policy and snapshot production; PiFlow owns launch, import, host updates, and upstream synchronization.
+
 ## Dependency and Install Security
 
 - Treat npm dep and lockfile changes as reviewed code. Direct external deps stay pinned to exact versions.

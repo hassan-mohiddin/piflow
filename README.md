@@ -60,6 +60,48 @@ npm run check         # Lint, format, and type check
 ./pi-test.sh         # Run pi from sources (can be run from any directory)
 ```
 
+### Local PiFlow development
+
+Build the coding-agent workspace, then run the checkout through the PiFlow development launcher:
+
+```bash
+npm run build --workspace=@earendil-works/pi-coding-agent
+npm run piflow:dev -- --version
+```
+
+The launcher uses `~/.piflow-dev/agent` for global settings, sessions, package resources, and
+managed caches. It refuses state roots that overlap released PiFlow (`~/.piflow/agent`) or
+official Pi (`~/.pi/agent`), clears inherited model and session selectors, and disables the
+released PiFlow self-update path. Project `.pi/` resources remain shared with the current
+checkout and are not claimed to be isolated by this launcher.
+
+Use the released PiFlow invocation for host updates. Local development and released PiFlow are
+separate invocations; running the development launcher does not replace the released executable.
+
+### PiFlow-owned launcher and import
+
+The checkout-owned launcher uses the released-state root and never inherits the local-development
+state or the old `FREEFLOW_RUNTIME` marker:
+
+```bash
+./bin/piflow --version
+./bin/piflow import --from ~/.pi/agent
+```
+
+Import is transactional and writes `piflow-import-receipt.json`. It preserves the target's sessions
+and run history, keeps npm/Git package specifications unchanged, copies referenced absolute local
+packages with stable identities, and leaves credentials unchanged unless `--include-credentials`
+is supplied. A pre-import target backup is retained for recovery. The previous Freeflow-owned
+launcher and import tooling have been removed. Freeflow retains policy and exact-commit snapshot
+generation; PiFlow owns launch, import, host updates, isolated state, and upstream synchronization.
+
+### Freeflow development source and clean installs
+
+For local Freeflow integration, refresh a committed snapshot in the Freeflow repository with
+`npm run snapshot:refresh`; do not use an uncommitted Freeflow working tree as a release source. A
+clean-install test should use a fresh checkout or release and temporary state/package-cache roots.
+It does not require deleting official Pi state or migration rollback evidence.
+
 ## Building standalone binaries from release source
 
 GitHub releases include a versioned source archive covered by the release's `SHA256SUMS` file. Extract it and run the same build script used for the official standalone binaries:

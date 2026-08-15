@@ -4,6 +4,9 @@
 
 ### Added
 
+- Added PiFlow-owned released launch and transactional user-state import with isolated state, import receipts, rollback backups, and opt-in credential transfer.
+- Added PiFlow local-development launch mode with isolated global state and an explicit self-update guard.
+- Added host-issued extension distribution identity and versioned capability metadata at factory-load time.
 - Added fullscreen transcript search with `Ctrl+Shift+F`, incremental match highlighting, configurable search match theme colors, and next/previous navigation with `Enter`/`Ctrl+G` and `Shift+Enter`/`Ctrl+Shift+G`.
 - Added experimental strict JSON-schema constrained sampling for the default `read`, `bash`, `edit`, and `write` tools under `PI_EXPERIMENTAL=1`.
 - Added a fullscreen exit output setting to choose between printing the final transcript and only a session resume hint.
@@ -12,11 +15,13 @@
 
 ### Changed
 
+- Scoped extension model capabilities and leases to their active session/extension activation, kept extension/SDK-originated model and thinking changes out of future-session defaults, and persisted model-state transition provenance.
 - Replaced the inherited Mistral SDK transport with a native Chat Completions HTTP stream, eliminating its generated client and schema runtime overhead.
 - Documented the generic `AI_AGENT=pi` process marker and how it differs from `PI_CODING_AGENT=true` ([#7747](https://github.com/earendil-works/pi/issues/7747)).
 
 ### Fixed
 
+- Fixed in-process child extension activations being able to tear down a parent extension's model-state lease through captured capability state.
 - Fixed managed-tool downloads delaying TUI startup and hiding diagnostics in fullscreen mode by mounting the TUI first and showing download progress and warnings inside it.
 - Fixed opening a model selector immediately after startup cancelling and restarting the in-progress model catalog refresh.
 - Fixed inherited GitHub Copilot login triggering API rate limits while enabling model policies by limiting concurrent policy updates ([#6187](https://github.com/earendil-works/pi/issues/6187)).
