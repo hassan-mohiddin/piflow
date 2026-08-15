@@ -12,6 +12,7 @@ import {
 	getSelfUpdateCommand,
 	getSelfUpdateUnavailableInstruction,
 	PACKAGE_NAME,
+	PIFLOW_DEVELOPMENT_MODE,
 	type SelfUpdateCommand,
 	type SelfUpdatePackageTarget,
 	VERSION,
@@ -836,6 +837,12 @@ export async function handlePackageCommand(
 					}
 				}
 				if (updateTargetIncludesSelf(target)) {
+					if (PIFLOW_DEVELOPMENT_MODE) {
+						console.error(chalk.red(`${APP_NAME} local development cannot self-update the PiFlow host.`));
+						console.error(chalk.dim("Use the released PiFlow invocation for host updates."));
+						process.exitCode = 1;
+						return true;
+					}
 					const selfUpdatePlan = await getSelfUpdatePlan(options.force);
 					if (!selfUpdatePlan.shouldRun) {
 						return true;

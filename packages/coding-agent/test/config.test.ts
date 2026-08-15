@@ -7,6 +7,7 @@ import {
 	getSelfUpdateCommand,
 	getSelfUpdateUnavailableInstruction,
 	getUpdateInstruction,
+	isPiFlowDevelopmentMode,
 } from "../src/config.ts";
 
 const execPathDescriptor = Object.getOwnPropertyDescriptor(process, "execPath");
@@ -144,6 +145,14 @@ function createFakeBunScript(bunBin: string): string {
 	const escapedBunBin = bunBin.replaceAll("'", "'\\''");
 	return `#!/bin/sh\nif [ "$1" = "pm" ] && [ "$2" = "bin" ] && [ "$3" = "-g" ]; then\n\tprintf '%s\\n' '${escapedBunBin}'\n\texit 0\nfi\nexit 1\n`;
 }
+
+describe("PiFlow development mode", () => {
+	test("uses only the explicit launcher flag", () => {
+		expect(isPiFlowDevelopmentMode({ PIFLOW_DEV_MODE: "1" })).toBe(true);
+		expect(isPiFlowDevelopmentMode({ PIFLOW_DEV_MODE: "0" })).toBe(false);
+		expect(isPiFlowDevelopmentMode({})).toBe(false);
+	});
+});
 
 describe("detectInstallMethod", () => {
 	test("detects pnpm from Windows .pnpm install paths", () => {

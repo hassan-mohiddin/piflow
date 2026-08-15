@@ -317,6 +317,7 @@ export function getSelfUpdateCommand(
 	npmCommand?: string[],
 	updatePackageTarget: SelfUpdatePackageTarget = packageName,
 ): SelfUpdateCommand | undefined {
+	if (PIFLOW_DEVELOPMENT_MODE) return undefined;
 	const method = detectInstallMethod();
 	const command = getSelfUpdateCommandForMethod(method, packageName, updatePackageTarget, npmCommand);
 	if (!command || !isManagedByGlobalPackageManager(method, packageName, npmCommand) || !isSelfUpdatePathWritable()) {
@@ -330,6 +331,9 @@ export function getSelfUpdateUnavailableInstruction(
 	npmCommand?: string[],
 	updatePackageTarget: SelfUpdatePackageTarget = packageName,
 ): string {
+	if (PIFLOW_DEVELOPMENT_MODE) {
+		return "Local PiFlow development cannot self-update the host; use the released PiFlow invocation instead.";
+	}
 	const method = detectInstallMethod();
 	const target = normalizeSelfUpdatePackageTarget(updatePackageTarget);
 	if (method === "bun-binary") {
@@ -346,6 +350,7 @@ export function getSelfUpdateUnavailableInstruction(
 }
 
 export function getUpdateInstruction(packageName: string): string {
+	if (PIFLOW_DEVELOPMENT_MODE) return getSelfUpdateUnavailableInstruction(packageName);
 	const method = detectInstallMethod();
 	const command = getSelfUpdateCommandForMethod(method, packageName);
 	if (command) {
@@ -490,6 +495,12 @@ export const APP_NAME: string = piConfigName || "pi";
 export const APP_TITLE: string = piConfigName ? APP_NAME : "π";
 export const CONFIG_DIR_NAME: string = pkg.piConfig?.configDir || ".pi";
 export const VERSION: string = pkg.version || "0.0.0";
+
+export function isPiFlowDevelopmentMode(env: NodeJS.ProcessEnv = process.env): boolean {
+	return env.PIFLOW_DEV_MODE === "1";
+}
+
+export const PIFLOW_DEVELOPMENT_MODE = isPiFlowDevelopmentMode();
 
 // e.g., PI_CODING_AGENT_DIR or TAU_CODING_AGENT_DIR
 export const ENV_AGENT_DIR = `${APP_NAME.toUpperCase()}_CODING_AGENT_DIR`;
