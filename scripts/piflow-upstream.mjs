@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { execFile as execFileCallback } from "node:child_process";
-import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,6 +12,9 @@ const REPOSITORY_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_MANIFEST_PATH = "piflow-upstream.json";
 const FULL_SHA_PATTERN = /^[0-9a-f]{40}$/i;
 const STABLE_TAG_PATTERN = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+const CHANGELOG_PATH_PATTERN =
+  /^(?:CHANGELOG\.md|packages\/.+\/CHANGELOG\.md)$/;
+const CHANGELOG_BULLET_PATTERN = /^\s*-\s+/;
 const STATUS_EXIT_CODES = Object.freeze({
   "invalid-input": 10,
   "invalid-baseline": 10,
@@ -44,6 +47,8 @@ class GitCommandError extends Error {
     super(message);
     this.name = "GitCommandError";
     this.stderr = details.stderr ?? "";
+    this.stdout = details.stdout ?? "";
+    this.exitCode = details.exitCode ?? null;
     this.args = details.args ?? [];
   }
 }
@@ -120,17 +125,24 @@ function redactText(value) {
     .slice(0, 1000);
 }
 
-async function runGit(args, cwd) {
+async function runGitRaw(args, cwd) {
   try {
     const result = await execFile("git", args, {
       cwd,
       encoding: "utf8",
       maxBuffer: 20 * 1024 * 1024,
     });
-    return result.stdout.trim();
+    return result.stdout;
   } catch (error) {
     throw new GitCommandError(`git ${args.join(" ")} failed`, {
       args,
+      stdout: error?.stdout ?? "",
+      exitCode:
+        typeof error?.code === "number"
+          ? error.code
+          : /^\d+$/.test(String(error?.code ?? ""))
+            ? Number(error.code)
+            : null,
       stderr: error?.stderr
         ? redactText(error.stderr)
         : error instanceof Error
@@ -140,15 +152,8 @@ async function runGit(args, cwd) {
   }
 }
 
-async function pathExists(path) {
-  try {
-    await readFile(path);
-    return true;
-  } catch (error) {
-    if (error?.code === "EISDIR") return true;
-    if (error?.code === "ENOENT") return false;
-    throw error;
-  }
+async function runGit(args, cwd) {
+  return (await runGitRaw(args, cwd)).trim();
 }
 
 function manifestAbsolutePath(repoRoot, manifestPath = DEFAULT_MANIFEST_PATH) {
@@ -749,11 +754,12 @@ async function checkUpstream(options = {}) {
   }
 }
 
-async function runCommand(command, args, cwd) {
+async function runCommand(command, args, cwd, options = {}) {
   try {
     await execFile(command, args, {
       cwd,
       encoding: "utf8",
+      env: options.env ? { ...process.env, ...options.env } : process.env,
       maxBuffer: 50 * 1024 * 1024,
     });
   } catch (error) {
@@ -765,61 +771,323 @@ async function runCommand(command, args, cwd) {
 }
 
 async function runDefaultVerification({ worktree }) {
-  const nodeModules = join(REPOSITORY_ROOT, "node_modules");
   const worktreeNodeModules = join(worktree, "node_modules");
-  if (!(await pathExists(nodeModules))) {
-    throw new UpstreamError(
-      "verification-failed",
-      "PiFlow dependencies are unavailable for isolated verification.",
+  const modelDataCache = await mkdtemp(
+    join(tmpdir(), "piflow-upstream-npm-cache-"),
+  );
+  const npmEnvironment = { npm_config_cache: modelDataCache };
+  try {
+    const checks = [
+      {
+        id: "dependency-install",
+        command: "npm",
+        args: ["ci", "--ignore-scripts", "--no-audit", "--no-fund"],
+        env: npmEnvironment,
+      },
+      {
+        id: "format-and-static-check",
+        command: join(worktreeNodeModules, ".bin", "biome"),
+        args: ["check", "--error-on-warnings", "."],
+      },
+      {
+        id: "relative-import-check",
+        command: "npm",
+        args: ["run", "check:ts-imports"],
+        env: npmEnvironment,
+      },
+      {
+        id: "shrinkwrap-check",
+        command: "npm",
+        args: ["run", "check:shrinkwrap"],
+        env: npmEnvironment,
+      },
+      {
+        id: "install-lock-check",
+        command: "npm",
+        args: ["run", "check:install-lock:coding-agent"],
+        env: npmEnvironment,
+      },
+      {
+        id: "model-data-hydration",
+        command: "npm",
+        args: ["run", "hydrate:model-data"],
+        env: npmEnvironment,
+      },
+      {
+        id: "workspace-build",
+        command: "npm",
+        args: ["run", "build:offline"],
+        env: npmEnvironment,
+      },
+      {
+        id: "type-check",
+        command: join(worktreeNodeModules, ".bin", "tsgo"),
+        args: ["--noEmit"],
+      },
+      {
+        id: "script-tests",
+        command: "npm",
+        args: ["run", "test:scripts"],
+        env: npmEnvironment,
+      },
+      {
+        id: "host-contract-tests",
+        command: join(worktreeNodeModules, ".bin", "vitest"),
+        args: [
+          "--run",
+          "packages/coding-agent/test/extension-host-contract.test.ts",
+        ],
+      },
+    ];
+    for (const check of checks) {
+      await runCommand(check.command, check.args, worktree, {
+        env: check.env,
+      });
+    }
+    return checks.map(({ id }) => ({ id, status: "passed", message: "" }));
+  } finally {
+    await rm(modelDataCache, { recursive: true, force: true });
+  }
+}
+
+function parseChangelogText(value) {
+  const text = String(value);
+  const lineEndings = [];
+  for (let index = 0; index < text.length; index += 1) {
+    if (text[index] === "\r") {
+      if (text[index + 1] === "\n") {
+        lineEndings.push("\r\n");
+        index += 1;
+      } else {
+        lineEndings.push("\r");
+      }
+    } else if (text[index] === "\n") {
+      lineEndings.push("\n");
+    }
+  }
+  const lineEnding = lineEndings[0] ?? null;
+  if (lineEndings.some((ending) => ending !== lineEnding)) return null;
+  const finalNewline = lineEnding !== null && text.endsWith(lineEnding);
+  const body = finalNewline ? text.slice(0, -lineEnding.length) : text;
+  const lines = lineEnding === null ? [body] : body.split(lineEnding);
+  return { lines, lineEnding, finalNewline };
+}
+
+function sectionHeadingBefore(lines, end) {
+  let sectionHeading = null;
+  for (let index = 0; index < end; index += 1) {
+    const heading = lines[index].match(/^(#{1,6})\s+/);
+    if (!heading) continue;
+    sectionHeading =
+      heading[1].length <= 2
+        ? null
+        : heading[1].length === 3
+          ? lines[index]
+          : sectionHeading;
+  }
+  return sectionHeading;
+}
+
+function parseDiff3ConflictBlocks(lines) {
+  const blocks = [];
+  for (let index = 0; index < lines.length;) {
+    if (!lines[index].startsWith("<<<<<<<")) {
+      if (
+        lines[index].startsWith("|||||||") ||
+        lines[index] === "=======" ||
+        lines[index].startsWith(">>>>>>>")
+      ) {
+        return null;
+      }
+      index += 1;
+      continue;
+    }
+
+    const baseMarker = lines.findIndex(
+      (line, markerIndex) => markerIndex > index && line.startsWith("|||||||"),
     );
+    const separator = lines.findIndex(
+      (line, markerIndex) => markerIndex > baseMarker && line === "=======",
+    );
+    const end = lines.findIndex(
+      (line, markerIndex) =>
+        markerIndex > separator && line.startsWith(">>>>>>>"),
+    );
+    if (baseMarker < 0 || separator < 0 || end < 0) return null;
+
+    blocks.push({
+      start: index,
+      end: end + 1,
+      ours: lines.slice(index + 1, baseMarker),
+      base: lines.slice(baseMarker + 1, separator),
+      theirs: lines.slice(separator + 1, end),
+    });
+    index = end + 1;
   }
-  if (!(await pathExists(worktreeNodeModules)))
-    await symlink(nodeModules, worktreeNodeModules, "dir");
-  const checks = [
-    {
-      id: "format-and-static-check",
-      command: join(worktreeNodeModules, ".bin", "biome"),
-      args: ["check", "--error-on-warnings", "."],
-    },
-    {
-      id: "relative-import-check",
-      command: "npm",
-      args: ["run", "check:ts-imports"],
-    },
-    {
-      id: "shrinkwrap-check",
-      command: "npm",
-      args: ["run", "check:shrinkwrap"],
-    },
-    {
-      id: "install-lock-check",
-      command: "npm",
-      args: ["run", "check:install-lock:coding-agent"],
-    },
-    {
-      id: "type-check",
-      command: join(worktreeNodeModules, ".bin", "tsgo"),
-      args: ["--noEmit"],
-    },
-    { id: "script-tests", command: "npm", args: ["run", "test:scripts"] },
-    {
-      id: "coding-agent-build",
-      command: "npm",
-      args: ["run", "build", "--workspace=@earendil-works/pi-coding-agent"],
-    },
-    {
-      id: "host-contract-tests",
-      command: join(worktreeNodeModules, ".bin", "vitest"),
-      args: [
-        "--run",
-        "packages/coding-agent/test/extension-host-contract.test.ts",
-      ],
-    },
-  ];
-  for (const check of checks) {
-    await runCommand(check.command, check.args, worktree);
+  return blocks.length ? blocks : null;
+}
+
+function serializeChangelogText(info, lines) {
+  const body = lines.join(info.lineEnding ?? "\n");
+  return info.finalNewline ? `${body}${info.lineEnding}` : body;
+}
+
+async function runGitMergeFile(worktree, baseText, oursText, theirsText) {
+  const tempRoot = await mkdtemp(join(tmpdir(), "piflow-changelog-"));
+  const oursPath = join(tempRoot, "ours.md");
+  const basePath = join(tempRoot, "base.md");
+  const theirsPath = join(tempRoot, "theirs.md");
+  try {
+    await Promise.all([
+      writeFile(oursPath, oursText),
+      writeFile(basePath, baseText),
+      writeFile(theirsPath, theirsText),
+    ]);
+    try {
+      return await runGitRaw(
+        [
+          "merge-file",
+          "--diff3",
+          "--stdout",
+          "-L",
+          "ours",
+          "-L",
+          "base",
+          "-L",
+          "theirs",
+          oursPath,
+          basePath,
+          theirsPath,
+        ],
+        worktree,
+      );
+    } catch (error) {
+      if (
+        error instanceof GitCommandError &&
+        error.exitCode > 0 &&
+        error.stdout.includes("<<<<<<<") &&
+        error.stdout.includes("=======") &&
+        error.stdout.includes(">>>>>>>")
+      ) {
+        return error.stdout;
+      }
+      throw error;
+    }
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
   }
-  return checks.map(({ id }) => ({ id, status: "passed", message: "" }));
+}
+
+async function mergeAdditiveChangelogConflict(
+  worktree,
+  baseText,
+  oursText,
+  theirsText,
+) {
+  const infos = [baseText, oursText, theirsText].map(parseChangelogText);
+  if (infos.some((info) => info === null)) return null;
+  const [base, ours, theirs] = infos;
+  if (
+    [ours, theirs].some(
+      (info) =>
+        info.lineEnding !== base.lineEnding ||
+        info.finalNewline !== base.finalNewline,
+    )
+  ) {
+    return null;
+  }
+
+  const diff3Text = await runGitMergeFile(
+    worktree,
+    baseText,
+    oursText,
+    theirsText,
+  );
+  const diff3 = parseChangelogText(diff3Text);
+  if (
+    !diff3 ||
+    diff3.lineEnding !== base.lineEnding ||
+    diff3.finalNewline !== base.finalNewline
+  ) {
+    return null;
+  }
+  const blocks = parseDiff3ConflictBlocks(diff3.lines);
+  if (!blocks) return null;
+
+  const mergedLines = [...diff3.lines];
+  let offset = 0;
+  for (const block of blocks) {
+    const sectionHeading = sectionHeadingBefore(diff3.lines, block.start);
+    if (
+      !sectionHeading ||
+      !base.lines.includes(sectionHeading) ||
+      block.base.length > 0 ||
+      block.ours.length === 0 ||
+      block.theirs.length === 0 ||
+      [...block.ours, ...block.theirs].some(
+        (line) => line.trim() === "" || !CHANGELOG_BULLET_PATTERN.test(line),
+      )
+    ) {
+      return null;
+    }
+
+    const additions = [];
+    const seenBullets = new Set();
+    for (const side of [block.ours, block.theirs]) {
+      for (const line of side) {
+        if (seenBullets.has(line)) continue;
+        seenBullets.add(line);
+        additions.push(line);
+      }
+    }
+    const start = block.start + offset;
+    mergedLines.splice(start, block.end - block.start, ...additions);
+    offset += additions.length - (block.end - block.start);
+  }
+  return serializeChangelogText(diff3, mergedLines);
+}
+
+async function readGitStage(worktree, stage, path) {
+  try {
+    return await runGitRaw(["show", `:${stage}:${path}`], worktree);
+  } catch {
+    return null;
+  }
+}
+
+async function resolvePredictableChangelogConflicts(worktree) {
+  const output = await runGitRaw(
+    ["diff", "--name-only", "--diff-filter=U", "-z"],
+    worktree,
+  );
+  const paths = output.split("\0").filter(Boolean);
+  if (!paths.length) return { status: "not-needed", paths: [] };
+  if (paths.some((path) => !CHANGELOG_PATH_PATTERN.test(path))) {
+    return { status: "unsupported", paths };
+  }
+
+  const resolutions = [];
+  for (const path of paths) {
+    const base = await readGitStage(worktree, 1, path);
+    const ours = await readGitStage(worktree, 2, path);
+    const theirs = await readGitStage(worktree, 3, path);
+    const merged =
+      base === null || ours === null || theirs === null
+        ? null
+        : await mergeAdditiveChangelogConflict(worktree, base, ours, theirs);
+    if (merged === null) return { status: "unsupported", paths };
+    const target = resolve(worktree, path);
+    const relativeTarget = relative(worktree, target);
+    if (relativeTarget === ".." || relativeTarget.startsWith(`..${sep}`)) {
+      return { status: "unsupported", paths };
+    }
+    resolutions.push({ target, merged });
+  }
+
+  for (const resolution of resolutions) {
+    await writeFile(resolution.target, resolution.merged);
+  }
+  return { status: "resolved", strategy: "additive-bullets", paths };
 }
 
 function branchNameFor(candidate) {
@@ -964,6 +1232,7 @@ async function syncUpstream(options = {}) {
   const worktree = join(syncParent, "worktree");
   const branch = branchNameFor(checkedReport.candidate);
   let mergeCommit = null;
+  let changelogResolution = null;
   let checks = [];
   try {
     await runGit(["clone", "--quiet", "--no-hardlinks", repoRoot, worktree]);
@@ -1002,34 +1271,44 @@ async function syncUpstream(options = {}) {
     }
     try {
       await runGit(["merge", "--no-ff", "--no-edit", "FETCH_HEAD"], worktree);
-    } catch (error) {
-      const conflict = new UpstreamError(
-        "conflict",
-        "Upstream merge requires human conflict resolution.",
-        {
-          sync: {
-            isolation: "temporary-worktree",
-            branch,
-            worktree,
-            mergeCommit: null,
-            headCommit: null,
-            prReady: false,
+    } catch {
+      const resolution = await resolvePredictableChangelogConflicts(worktree);
+      if (resolution.status !== "resolved") {
+        const conflict = new UpstreamError(
+          "conflict",
+          "Upstream merge requires human conflict resolution.",
+          {
+            sync: {
+              isolation: "temporary-worktree",
+              branch,
+              worktree,
+              mergeCommit: null,
+              headCommit: null,
+              prReady: false,
+              changelogResolution: resolution,
+            },
           },
-        },
-      );
-      return {
-        exitCode: STATUS_EXIT_CODES[conflict.status],
-        report: failureReport({
-          command,
-          channel,
-          source: checkedReport.source,
-          current: checkedReport.current,
-          candidate: checkedReport.candidate,
-          comparison: checkedReport.comparison,
-          base: { ref: options.base ?? "HEAD", commit: baseCommit },
-          sync: conflict.sync,
-          error: conflict,
-        }),
+        );
+        return {
+          exitCode: STATUS_EXIT_CODES[conflict.status],
+          report: failureReport({
+            command,
+            channel,
+            source: checkedReport.source,
+            current: checkedReport.current,
+            candidate: checkedReport.candidate,
+            comparison: checkedReport.comparison,
+            base: { ref: options.base ?? "HEAD", commit: baseCommit },
+            sync: conflict.sync,
+            error: conflict,
+          }),
+        };
+      }
+      await runGit(["add", "--", ...resolution.paths], worktree);
+      await runGit(["commit", "--quiet", "--no-edit"], worktree);
+      changelogResolution = {
+        strategy: resolution.strategy,
+        paths: resolution.paths,
       };
     }
     mergeCommit = await runGit(["rev-parse", "HEAD"], worktree);
@@ -1156,6 +1435,7 @@ async function syncUpstream(options = {}) {
       mergeCommit,
       headCommit,
       prReady: true,
+      ...(changelogResolution ? { changelogResolution } : {}),
     };
     return { exitCode: 0, report };
   } catch (error) {
@@ -1170,6 +1450,7 @@ async function syncUpstream(options = {}) {
       mergeCommit,
       headCommit: null,
       prReady: false,
+      ...(changelogResolution ? { changelogResolution } : {}),
     };
     return {
       exitCode: STATUS_EXIT_CODES[upstreamError.status] ?? 14,
