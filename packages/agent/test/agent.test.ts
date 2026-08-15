@@ -1,10 +1,4 @@
-import {
-	type AssistantMessage,
-	type AssistantMessageEvent,
-	EventStream,
-	getModel,
-	type Model,
-} from "@earendil-works/pi-ai/compat";
+import { type AssistantMessage, type AssistantMessageEvent, EventStream, getModel } from "@earendil-works/pi-ai/compat";
 import { Type } from "typebox";
 import { describe, expect, it } from "vitest";
 import {
@@ -14,7 +8,6 @@ import {
 	type AgentToolUpdateCallback,
 	type StreamFn,
 	setDefaultStreamFn,
-	type ThinkingLevel,
 } from "../src/index.ts";
 
 // Mock stream that mimics AssistantMessageEventStream
@@ -483,41 +476,6 @@ describe("Agent", () => {
 		// Test clearMessages
 		agent.state.messages = [];
 		expect(agent.state.messages).toEqual([]);
-	});
-
-	it("guards complete requested model-state pairs while preserving a host pair writer", () => {
-		const agent = new Agent({ streamFn: unusedStreamFunction });
-		const initialModel = agent.state.model;
-		const newModel = getModel("google", "gemini-2.5-flash");
-		const requested: Array<{ model: Model<any>; thinkingLevel: ThinkingLevel }> = [];
-		let blocked = true;
-		const writeModelState = agent.configureModelStateGuard({
-			assertCanWriteModelState: (model, thinkingLevel) => {
-				requested.push({ model, thinkingLevel });
-				if (blocked) throw new Error("blocked");
-			},
-		});
-
-		expect(() => {
-			agent.state.model = newModel;
-		}).toThrow("blocked");
-		expect(() => {
-			agent.state.thinkingLevel = "high";
-		}).toThrow("blocked");
-		expect(requested).toEqual([
-			{ model: newModel, thinkingLevel: "off" },
-			{ model: initialModel, thinkingLevel: "high" },
-		]);
-		writeModelState(newModel, "high");
-		expect(agent.state.model).toBe(newModel);
-		expect(agent.state.thinkingLevel).toBe("high");
-		expect(requested).toHaveLength(2);
-
-		blocked = false;
-		agent.state.model = getModel("openai", "gpt-4o-mini");
-		expect(() => agent.configureModelStateGuard({ assertCanWriteModelState: () => {} })).toThrow(
-			"already configured",
-		);
 	});
 
 	it("should support steering message queue", async () => {

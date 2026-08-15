@@ -19,7 +19,6 @@ import type {
 	Agent,
 	AgentEvent,
 	AgentMessage,
-	AgentModelStateWriter,
 	AgentState,
 	AgentTool,
 	PrepareNextTurnContext,
@@ -52,6 +51,7 @@ import { stripFrontmatter } from "../utils/frontmatter.ts";
 import { resolvePath } from "../utils/paths.ts";
 import { sleep } from "../utils/sleep.ts";
 import { normalizeToolResultImages } from "../utils/tool-result-images.ts";
+import { type AgentModelStateWriter, installAgentModelStateControl } from "./agent-model-state-control.ts";
 import { formatNoApiKeyFoundMessage, formatNoModelSelectedMessage } from "./auth-guidance.ts";
 import { type BashResult, executeBashWithOperations } from "./bash-executor.ts";
 import {
@@ -465,13 +465,13 @@ export class AgentSession {
 		this._customTools = config.customTools ?? [];
 		this._cwd = config.cwd;
 		this._modelRuntime = config.modelRuntime;
+		this._writeModelState = installAgentModelStateControl(this.agent, {
+			assertCanWriteModelState: (model, thinkingLevel) =>
+				this._assertModelStateMutationAllowed({ kind: "sdk", action: "direct-state" }, { model, thinkingLevel }),
+		});
 		this._modelCatalogRevision = this._modelRuntime.getModelCatalogRevision();
 		this._modelCatalogUnsubscribe = this._modelRuntime.onModelCatalogChange(() => {
 			this._refreshCurrentModelFromRegistry();
-		});
-		this._writeModelState = this.agent.configureModelStateGuard({
-			assertCanWriteModelState: (model, thinkingLevel) =>
-				this._assertModelStateMutationAllowed({ kind: "sdk", action: "direct-state" }, { model, thinkingLevel }),
 		});
 		this._extensionRunnerRef = config.extensionRunnerRef;
 		this._initialActiveToolNames = config.initialActiveToolNames;

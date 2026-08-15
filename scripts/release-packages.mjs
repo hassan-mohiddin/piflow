@@ -1,13 +1,17 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { findPackageDirectories } from "./package-workspaces.mjs";
+const RELEASE_PACKAGE_DIRECTORY = "packages/coding-agent";
 
+/**
+ * PiFlow publishes only its user-facing CLI package. The upstream library
+ * packages remain dependencies from the @earendil-works namespace and are not
+ * part of the PiFlow release publication.
+ */
 export function getPublicWorkspacePackages() {
-	return findPackageDirectories()
-		.map((directory) => ({
-			directory,
-			...JSON.parse(readFileSync(join(directory, "package.json"), "utf8")),
-		}))
-		.filter((pkg) => pkg.private !== true)
-		.map(({ directory, name, version }) => ({ directory, name, version }));
+	const directory = RELEASE_PACKAGE_DIRECTORY;
+	const packageJson = JSON.parse(readFileSync(join(directory, "package.json"), "utf8"));
+	if (packageJson.private === true) {
+		throw new Error(`${directory}/package.json must be publishable`);
+	}
+	return [{ directory, name: packageJson.name, version: packageJson.version }];
 }

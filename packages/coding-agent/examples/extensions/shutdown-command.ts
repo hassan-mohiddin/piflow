@@ -2,16 +2,16 @@
  * Shutdown Command Extension
  *
  * Adds a /quit command that allows extensions to trigger clean shutdown.
- * Demonstrates how extensions can use ctx.shutdown() to exit pi cleanly.
+ * Demonstrates how extensions can use ctx.shutdown() to exit piflow cleanly.
  */
 
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI } from "@hassan-mohiddin/piflow";
 import { Type } from "typebox";
 
 export default function (pi: ExtensionAPI) {
-	// Register a /quit command that cleanly exits pi
+	// Register a /quit command that cleanly exits piflow
 	pi.registerCommand("quit", {
-		description: "Exit pi cleanly",
+		description: "Exit piflow cleanly",
 		handler: async (_args, ctx) => {
 			ctx.shutdown();
 		},

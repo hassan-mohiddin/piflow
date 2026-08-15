@@ -4,11 +4,11 @@
  * Adjusts command, cwd, and env before execution.
  *
  * Usage:
- *   pi -e ./bash-spawn-hook.ts
+ *   piflow -e ./bash-spawn-hook.ts
  */
 
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { createBashTool } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI } from "@hassan-mohiddin/piflow";
+import { createBashTool } from "@hassan-mohiddin/piflow";
 
 export default function (pi: ExtensionAPI) {
 	const cwd = process.cwd();

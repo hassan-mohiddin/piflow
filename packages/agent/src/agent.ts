@@ -17,9 +17,7 @@ import type {
 	AgentLoopConfig,
 	AgentLoopTurnUpdate,
 	AgentMessage,
-	AgentModelStateWriter,
 	AgentState,
-	AgentStateGuard,
 	AgentTool,
 	BeforeToolCallContext,
 	BeforeToolCallResult,
@@ -27,7 +25,6 @@ import type {
 	QueueMode,
 	ShouldStopAfterTurnContext,
 	StreamFn,
-	ThinkingLevel,
 	ToolExecutionMode,
 } from "./types.ts";
 
@@ -68,37 +65,16 @@ type MutableAgentState = Omit<AgentState, "isStreaming" | "streamingMessage" | "
 	errorMessage?: string;
 };
 
-type MutableAgentStateController = {
-	state: MutableAgentState;
-	setGuard: (guard: AgentStateGuard | undefined) => void;
-	writeModelState: AgentModelStateWriter;
-};
-
 function createMutableAgentState(
 	initialState?: Partial<Omit<AgentState, "pendingToolCalls" | "isStreaming" | "streamingMessage" | "errorMessage">>,
-): MutableAgentStateController {
-	let model = initialState?.model ?? DEFAULT_MODEL;
-	let thinkingLevel = initialState?.thinkingLevel ?? "off";
+): MutableAgentState {
 	let tools = initialState?.tools?.slice() ?? [];
 	let messages = initialState?.messages?.slice() ?? [];
-	let guard: AgentStateGuard | undefined;
 
-	const state: MutableAgentState = {
+	return {
 		systemPrompt: initialState?.systemPrompt ?? "",
-		get model() {
-			return model;
-		},
-		set model(nextModel: Model<any>) {
-			guard?.assertCanWriteModelState(nextModel, thinkingLevel);
-			model = nextModel;
-		},
-		get thinkingLevel() {
-			return thinkingLevel;
-		},
-		set thinkingLevel(nextThinkingLevel: ThinkingLevel) {
-			guard?.assertCanWriteModelState(model, nextThinkingLevel);
-			thinkingLevel = nextThinkingLevel;
-		},
+		model: initialState?.model ?? DEFAULT_MODEL,
+		thinkingLevel: initialState?.thinkingLevel ?? "off",
 		get tools() {
 			return tools;
 		},
@@ -115,17 +91,6 @@ function createMutableAgentState(
 		streamingMessage: undefined,
 		pendingToolCalls: new Set<string>(),
 		errorMessage: undefined,
-	};
-
-	return {
-		state,
-		setGuard: (nextGuard) => {
-			guard = nextGuard;
-		},
-		writeModelState: (nextModel, nextThinkingLevel) => {
-			model = nextModel;
-			thinkingLevel = nextThinkingLevel;
-		},
 	};
 }
 
@@ -207,9 +172,6 @@ type ActiveRun = {
  */
 export class Agent {
 	private _state: MutableAgentState;
-	private readonly _setModelStateGuard: (guard: AgentStateGuard | undefined) => void;
-	private readonly _writeModelState: AgentModelStateWriter;
-	private _modelStateGuardConfigured = false;
 	private readonly listeners = new Set<(event: AgentEvent, signal: AbortSignal) => Promise<void> | void>();
 	private readonly steeringQueue: PendingMessageQueue;
 	private readonly followUpQueue: PendingMessageQueue;
@@ -254,10 +216,7 @@ export class Agent {
 	constructor(options: AgentOptions) {
 		// Older compiled consumers may omit options or streamFn even though the current API requires them.
 		const runtimeOptions: Partial<AgentOptions> = options ?? {};
-		const stateController = createMutableAgentState(runtimeOptions.initialState);
-		this._state = stateController.state;
-		this._setModelStateGuard = stateController.setGuard;
-		this._writeModelState = stateController.writeModelState;
+		this._state = createMutableAgentState(runtimeOptions.initialState);
 		this.convertToLlm = runtimeOptions.convertToLlm ?? defaultConvertToLlm;
 		this.transformContext = runtimeOptions.transformContext;
 		this.streamFunction = runtimeOptions.streamFn ?? getDefaultStreamFn();
@@ -300,19 +259,6 @@ export class Agent {
 	 */
 	get state(): AgentState {
 		return this._state;
-	}
-
-	/**
-	 * Configure the host guard for model/thinking replacement and return its private pair writer.
-	 * This may only be configured once, before a session exposes the Agent to extensions.
-	 */
-	configureModelStateGuard(guard: AgentStateGuard): AgentModelStateWriter {
-		if (this._modelStateGuardConfigured) {
-			throw new Error("Agent model-state guard is already configured");
-		}
-		this._modelStateGuardConfigured = true;
-		this._setModelStateGuard(guard);
-		return this._writeModelState;
 	}
 
 	/** Controls how queued steering messages are drained. */

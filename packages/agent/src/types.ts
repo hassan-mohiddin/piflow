@@ -299,14 +299,6 @@ export interface AgentLoopConfig extends SimpleStreamOptions {
  */
 export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
-/** Guard consulted by AgentState model/thinking setters with the complete requested pair. */
-export interface AgentStateGuard {
-	assertCanWriteModelState(model: Model<any>, thinkingLevel: ThinkingLevel): void;
-}
-
-/** Host-owned capability for publishing a complete model/thinking pair. */
-export type AgentModelStateWriter = (model: Model<any>, thinkingLevel: ThinkingLevel) => void;
-
 /**
  * Extensible interface for custom app messages.
  * Apps can extend via declaration merging:

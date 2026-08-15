@@ -1,15 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-	checkForNewPiVersion,
+	checkForNewPiFlowVersion,
 	comparePackageVersions,
 	formatVersionCheckError,
-	getLatestPiRelease,
-	getLatestPiVersion,
+	getLatestPiFlowRelease,
+	getLatestPiFlowVersion,
 	isNewerPackageVersion,
 } from "../src/utils/version-check.ts";
 import { allowNetwork } from "./test-network-env.ts";
 
+const PACKAGE_NAME = "@hassan-mohiddin/piflow";
+const REGISTRY_URL = `https://registry.npmjs.org/${encodeURIComponent(PACKAGE_NAME)}`;
 const originalSkipVersionCheck = process.env.PI_SKIP_VERSION_CHECK;
+
+function npmMetadata(version: string, packageName = PACKAGE_NAME): Response {
+	return Response.json({ name: packageName, "dist-tags": { latest: version } });
+}
 
 beforeEach(() => {
 	allowNetwork();
@@ -34,24 +40,27 @@ describe("version checks", () => {
 		expect(isNewerPackageVersion("0.70.6", "0.70.5")).toBe(true);
 	});
 
-	it("returns only newer versions", async () => {
-		const fetchMock = vi.fn(async () => Response.json({ version: "1.2.3" }));
+	it("returns only newer versions from npm metadata", async () => {
+		const fetchMock = vi.fn(async () => npmMetadata("1.2.3"));
 		vi.stubGlobal("fetch", fetchMock);
 
-		await expect(checkForNewPiVersion("1.2.3")).resolves.toBeUndefined();
-		await expect(checkForNewPiVersion("1.2.2")).resolves.toEqual({ version: "1.2.3" });
+		await expect(checkForNewPiFlowVersion("1.2.3")).resolves.toBeUndefined();
+		await expect(checkForNewPiFlowVersion("1.2.2")).resolves.toEqual({
+			packageName: PACKAGE_NAME,
+			version: "1.2.3",
+		});
 	});
 
-	it("uses the pi.dev version check api with a pi user agent", async () => {
-		const fetchMock = vi.fn(async () => Response.json({ version: "1.2.4" }));
+	it("uses the npm registry with a PiFlow user agent", async () => {
+		const fetchMock = vi.fn(async () => npmMetadata("1.2.4"));
 		vi.stubGlobal("fetch", fetchMock);
 
-		await expect(getLatestPiVersion("1.2.3")).resolves.toBe("1.2.4");
+		await expect(getLatestPiFlowVersion("1.2.3")).resolves.toBe("1.2.4");
 		expect(fetchMock).toHaveBeenCalledWith(
-			"https://pi.dev/api/latest-version",
+			REGISTRY_URL,
 			expect.objectContaining({
 				headers: expect.objectContaining({
-					"User-Agent": expect.stringMatching(/^pi\/1\.2\.3 /),
+					"User-Agent": expect.stringMatching(/^piflow\/1\.2\.3 /),
 					accept: "application/json",
 				}),
 			}),
@@ -63,10 +72,13 @@ describe("version checks", () => {
 			.fn()
 			.mockRejectedValueOnce(new Error("fetch failed"))
 			.mockRejectedValueOnce(new Error("fetch failed"))
-			.mockResolvedValueOnce(Response.json({ version: "1.2.4" }));
+			.mockResolvedValueOnce(npmMetadata("1.2.4"));
 		vi.stubGlobal("fetch", fetchMock);
 
-		await expect(getLatestPiRelease("1.2.3", { retry: true })).resolves.toEqual({ version: "1.2.4" });
+		await expect(getLatestPiFlowRelease("1.2.3", { retry: true })).resolves.toEqual({
+			packageName: PACKAGE_NAME,
+			version: "1.2.4",
+		});
 		expect(fetchMock).toHaveBeenCalledTimes(3);
 	});
 
@@ -74,7 +86,7 @@ describe("version checks", () => {
 		const fetchMock = vi.fn().mockRejectedValue(new Error("fetch failed"));
 		vi.stubGlobal("fetch", fetchMock);
 
-		await expect(checkForNewPiVersion("1.2.3")).resolves.toBeUndefined();
+		await expect(checkForNewPiFlowVersion("1.2.3")).resolves.toBeUndefined();
 		expect(fetchMock).toHaveBeenCalledOnce();
 	});
 
@@ -89,43 +101,31 @@ describe("version checks", () => {
 		expect(formatVersionCheckError(error)).toBe("fetch failed (ETIMEDOUT, ENETUNREACH)");
 	});
 
-	it("returns the active package metadata from the version check api", async () => {
-		const fetchMock = vi.fn(async () =>
-			Response.json({
-				packageName: "@new-scope/pi",
-				version: "1.2.4",
-			}),
-		);
+	it("uses the registry package name when metadata provides one", async () => {
+		const fetchMock = vi.fn(async () => npmMetadata("1.2.4", "@hassan-mohiddin/piflow"));
 		vi.stubGlobal("fetch", fetchMock);
 
-		await expect(getLatestPiRelease("1.2.3")).resolves.toEqual({
-			packageName: "@new-scope/pi",
+		await expect(getLatestPiFlowRelease("1.2.3")).resolves.toEqual({
+			packageName: PACKAGE_NAME,
 			version: "1.2.4",
 		});
 	});
 
-	it("returns update notes from the version check api", async () => {
-		const fetchMock = vi.fn(async () => Response.json({ note: " **Read this** ", version: "1.2.4" }));
-		vi.stubGlobal("fetch", fetchMock);
-
-		await expect(getLatestPiRelease("1.2.3")).resolves.toEqual({ note: "**Read this**", version: "1.2.4" });
-	});
-
-	it("skips automatic api calls when version checks are disabled", async () => {
+	it("skips automatic registry calls when version checks are disabled", async () => {
 		process.env.PI_SKIP_VERSION_CHECK = "1";
 		const fetchMock = vi.fn();
 		vi.stubGlobal("fetch", fetchMock);
 
-		await expect(checkForNewPiVersion("1.2.3")).resolves.toBeUndefined();
+		await expect(checkForNewPiFlowVersion("1.2.3")).resolves.toBeUndefined();
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
-	it("allows direct api calls when automatic version checks are disabled", async () => {
+	it("allows direct registry calls when automatic version checks are disabled", async () => {
 		process.env.PI_SKIP_VERSION_CHECK = "1";
-		const fetchMock = vi.fn(async () => Response.json({ version: "1.2.4" }));
+		const fetchMock = vi.fn(async () => npmMetadata("1.2.4"));
 		vi.stubGlobal("fetch", fetchMock);
 
-		await expect(getLatestPiVersion("1.2.3")).resolves.toBe("1.2.4");
+		await expect(getLatestPiFlowVersion("1.2.3")).resolves.toBe("1.2.4");
 		expect(fetchMock).toHaveBeenCalledOnce();
 	});
 });

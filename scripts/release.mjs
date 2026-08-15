@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Release script for pi-mono
+ * Release script for PiFlow
  *
  * Usage:
  *   node scripts/release.mjs <major|minor|patch>
@@ -16,7 +16,7 @@
  * 7. Commit and tag the release
  * 8. Add new [Unreleased] section to changelogs
  * 9. Commit next-cycle changelog updates
- * 10. Push main and the tag to trigger CI publication and verified pi.dev announcement
+ * 10. Leave the commits and tag local; pushing is a separate explicit action
  */
 
 import { execSync, spawnSync } from "node:child_process";
@@ -48,7 +48,7 @@ function run(cmd, options = {}) {
 }
 
 function getVersion() {
-	const pkg = JSON.parse(readFileSync("packages/ai/package.json", "utf-8"));
+	const pkg = JSON.parse(readFileSync("packages/coding-agent/package.json", "utf-8"));
 	return pkg.version;
 }
 
@@ -78,10 +78,13 @@ function assertPackagesAreRegisteredWithNpm() {
 	}
 
 	if (unregisteredPackages.length > 0) {
-		throw new Error(`The following public workspace packages are not registered on npm:\n${unregisteredPackages.map((packageName) => `  ${packageName}`).join("\n")}\nRegister them before running a release.`);
+		console.log("  Not yet registered (the first PiFlow release will publish them):");
+		for (const packageName of unregisteredPackages) console.log(`    ${packageName}`);
+		console.log();
+		return;
 	}
 
-	console.log("  All public workspace packages are registered on npm\n");
+	console.log("  PiFlow package is already registered on npm\n");
 }
 
 function compareVersions(a, b) {
@@ -104,7 +107,10 @@ function shellQuote(value) {
 
 function removeStaleWorkspaceLockEntries() {
 	const workspaceVersions = new Map(
-		getPublicWorkspacePackages().map((pkg) => [pkg.name, pkg.version]),
+		findPackageDirectories().map((directory) => {
+			const pkg = JSON.parse(readFileSync(join(directory, "package.json"), "utf-8"));
+			return [pkg.name, pkg.version];
+		}),
 	);
 	const lockPath = "package-lock.json";
 	const lock = JSON.parse(readFileSync(lockPath, "utf8"));
@@ -272,10 +278,9 @@ stageChangedFiles();
 run(`git commit -m "Add [Unreleased] section for next cycle"`);
 console.log();
 
-// 10. Push
-console.log("Pushing to remote...");
-run("git push origin main");
-run(`git push origin v${version}`);
+// 10. Leave integration explicit
+console.log("Release commits and tag are local; no remote was pushed.");
+console.log(`Push main and v${version} separately when publication is authorized.`);
 console.log();
 
-console.log(`=== Prepared release v${version}; CI publication and pi.dev announcement start after the tag push ===`);
+console.log(`=== Prepared PiFlow release v${version}; GitHub Actions publication starts after the authorized tag push ===`);

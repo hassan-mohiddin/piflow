@@ -337,7 +337,7 @@ export function getSelfUpdateUnavailableInstruction(
 	const method = detectInstallMethod();
 	const target = normalizeSelfUpdatePackageTarget(updatePackageTarget);
 	if (method === "bun-binary") {
-		return `Download from: https://github.com/earendil-works/pi-mono/releases/latest`;
+		return `Download from: https://github.com/hassan-mohiddin/piflow/releases/latest`;
 	}
 	const command = getSelfUpdateCommandForMethod(method, packageName, target, npmCommand);
 	if (command) {
@@ -490,10 +490,10 @@ try {
 }
 
 const piConfigName: string | undefined = pkg.piConfig?.name;
-export const PACKAGE_NAME: string = pkg.name || "@earendil-works/pi-coding-agent";
-export const APP_NAME: string = piConfigName || "pi";
-export const APP_TITLE: string = piConfigName ? APP_NAME : "π";
-export const CONFIG_DIR_NAME: string = pkg.piConfig?.configDir || ".pi";
+export const PACKAGE_NAME: string = pkg.name || "@hassan-mohiddin/piflow";
+export const APP_NAME: string = piConfigName || "piflow";
+export const APP_TITLE: string = piConfigName ? APP_NAME : "PiFlow";
+export const CONFIG_DIR_NAME: string = pkg.piConfig?.configDir || ".piflow";
 export const VERSION: string = pkg.version || "0.0.0";
 
 export function isPiFlowDevelopmentMode(env: NodeJS.ProcessEnv = process.env): boolean {

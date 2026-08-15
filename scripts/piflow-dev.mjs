@@ -145,7 +145,7 @@ async function assertDevelopmentBuild(paths) {
     await access(join(paths.packageRoot, "package.json"));
   } catch {
     throw new Error(
-      `PiFlow development build is missing at ${paths.cliPath}. Run: npm run build --workspace=@earendil-works/pi-coding-agent`,
+      `PiFlow development build is missing at ${paths.cliPath}. Run: npm run build --workspace=@hassan-mohiddin/piflow`,
     );
   }
 }
@@ -169,7 +169,7 @@ export async function launchDevelopment(args = [], options = {}) {
 
 function usage() {
   return [
-    "Usage: npm run piflow:dev -- [pi arguments]",
+    "Usage: npm run piflow:dev -- [CLI arguments]",
     "",
     "Runs the PiFlow coding-agent checkout with isolated local-development state.",
     "",
