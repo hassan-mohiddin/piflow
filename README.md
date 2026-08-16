@@ -98,6 +98,15 @@ For local Freeflow integration, refresh a committed snapshot in the Freeflow rep
 clean-install test should use a fresh checkout or release and temporary state/package-cache roots.
 It does not require deleting official Pi state or migration rollback evidence.
 
+### Upstream synchronization and release promotion
+
+The scheduled or manually dispatched `Upstream Sync` workflow checks the canonical Pi release tags, prepares an isolated synchronization, runs verification, and opens or updates a `piflow/upstream/...` pull request. It never merges `main` or publishes a release automatically. A reviewed PR can be handled in either of two ways through `Release Promotion` (the supported upstream merge path; do not use the normal GitHub merge button):
+
+- `merge-only`, leaving `main` intentionally unreleased so additional PiFlow changes can be added;
+- `merge-and-release`, merging the approved PR and releasing that resulting commit.
+
+After a merge-only adoption, use `Release Promotion` with `release-current-main` to release the current `main`, including subsequent PiFlow changes. Select the `patch` or `minor` product-version bump explicitly. Release publication is called as a reusable workflow only after exact tag/main validation; it is not triggered by pushing a tag alone.
+
 ## Building standalone binaries from release source
 
 GitHub releases include a versioned source archive covered by the release's `SHA256SUMS` file. Extract it and run the same build script used for PiFlow standalone binaries:

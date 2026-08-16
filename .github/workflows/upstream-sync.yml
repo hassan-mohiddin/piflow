@@ -1,0 +1,349 @@
+name: Upstream Sync
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Exact upstream tag or commit to check"
+        required: false
+        type: string
+      channel:
+        description: "Optional discovery channel: stable or main; leave empty for stable"
+        required: false
+        default: ""
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: "22"
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      base_sha: ${{ steps.report.outputs.base_sha }}
+      candidate_commit: ${{ steps.report.outputs.candidate_commit }}
+      candidate_ref: ${{ steps.report.outputs.candidate_ref }}
+      should_prepare: ${{ steps.report.outputs.should_prepare }}
+      status: ${{ steps.report.outputs.status }}
+    steps:
+      - name: Checkout default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: main
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Check upstream candidate
+        id: report
+        env:
+          ARTIFACT_DIR: ${{ runner.temp }}/piflow-upstream-check-${{ github.run_id }}
+          UPSTREAM_REF: ${{ inputs.ref }}
+          UPSTREAM_CHANNEL: ${{ inputs.channel }}
+        run: |
+          set -euo pipefail
+
+          mkdir -p "$ARTIFACT_DIR"
+          base_sha="$(git rev-parse HEAD)"
+          route_json="$(node scripts/piflow-workflow.mjs route-upstream --ref "${UPSTREAM_REF:-}" --channel "${UPSTREAM_CHANNEL:-}")"
+          route_channel="$(node -e 'console.log(JSON.parse(process.argv[1]).channel)' "$route_json")"
+          route_ref="$(node -e 'console.log(JSON.parse(process.argv[1]).ref ?? "")' "$route_json")"
+
+          check_args=(upstream check --json)
+          if [[ "$route_channel" == "main" ]]; then
+            check_args+=(--channel main)
+          elif [[ "$route_channel" == "exact" ]]; then
+            check_args+=(--ref "$route_ref")
+          fi
+
+          set +e
+          node scripts/piflow.mjs "${check_args[@]}" > "$ARTIFACT_DIR/check-report.json"
+          check_exit=$?
+          set -e
+
+          status="$(node -e 'const fs = require("node:fs"); console.log(JSON.parse(fs.readFileSync(process.argv[1], "utf8")).status ?? "unknown")' "$ARTIFACT_DIR/check-report.json")"
+          echo "base_sha=$base_sha" >> "$GITHUB_OUTPUT"
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          echo "candidate_commit=" >> "$GITHUB_OUTPUT"
+          echo "candidate_ref=" >> "$GITHUB_OUTPUT"
+          echo "should_prepare=false" >> "$GITHUB_OUTPUT"
+
+          if [[ "$check_exit" -ne 0 ]]; then
+            cat "$ARTIFACT_DIR/check-report.json"
+            exit "$check_exit"
+          fi
+
+          classification="$(node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            import { classifyUpstreamReport } from "./scripts/piflow-workflow.mjs";
+            console.log(JSON.stringify(classifyUpstreamReport(JSON.parse(readFileSync(process.argv[1], "utf8")))));
+          ' "$ARTIFACT_DIR/check-report.json")"
+          should_prepare="$(node -e 'console.log(JSON.parse(process.argv[1]).shouldPrepare)' "$classification")"
+          candidate_commit="$(node -e 'console.log(JSON.parse(process.argv[1]).candidateCommit ?? "")' "$classification")"
+          candidate_ref="$(node -e 'console.log(JSON.parse(process.argv[1]).candidateRef ?? "")' "$classification")"
+          terminal_failure="$(node -e 'console.log(JSON.parse(process.argv[1]).terminalFailure)' "$classification")"
+
+          echo "candidate_commit=$candidate_commit" >> "$GITHUB_OUTPUT"
+          echo "candidate_ref=$candidate_ref" >> "$GITHUB_OUTPUT"
+          echo "should_prepare=$should_prepare" >> "$GITHUB_OUTPUT"
+          if [[ "$terminal_failure" == "true" ]]; then
+            cat "$ARTIFACT_DIR/check-report.json"
+            exit 1
+          fi
+          cat "$ARTIFACT_DIR/check-report.json"
+
+      - name: Upload upstream check report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: upstream-check-${{ github.run_id }}
+          path: ${{ runner.temp }}/piflow-upstream-check-${{ github.run_id }}/check-report.json
+          if-no-files-found: error
+          retention-days: 14
+
+  prepare:
+    if: ${{ needs.check.outputs.should_prepare == 'true' }}
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    outputs:
+      base_sha: ${{ steps.sync.outputs.base_sha }}
+      candidate_commit: ${{ steps.sync.outputs.candidate_commit }}
+      candidate_ref: ${{ steps.sync.outputs.candidate_ref }}
+      branch: ${{ steps.sync.outputs.branch }}
+      head_commit: ${{ steps.sync.outputs.head_commit }}
+    env:
+      BASE_SHA: ${{ needs.check.outputs.base_sha }}
+      CANDIDATE_COMMIT: ${{ needs.check.outputs.candidate_commit }}
+      CANDIDATE_REF: ${{ needs.check.outputs.candidate_ref }}
+    steps:
+      - name: Checkout unchanged default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: main
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libcairo2-dev libpango1.0-dev libjpeg-dev libgif-dev librsvg2-dev fd-find ripgrep
+          sudo ln -sf "$(which fdfind)" /usr/local/bin/fd
+
+      - name: Confirm the checked base is still current
+        run: |
+          set -euo pipefail
+          actual_base="$(git rev-parse HEAD)"
+          if [[ "$actual_base" != "$BASE_SHA" ]]; then
+            echo "Default branch changed while the candidate was being checked: $BASE_SHA -> $actual_base" >&2
+            exit 1
+          fi
+
+      - name: Prepare isolated synchronization
+        id: sync
+        env:
+          ARTIFACT_DIR: ${{ runner.temp }}/piflow-upstream-${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$ARTIFACT_DIR"
+          set +e
+          node scripts/piflow.mjs upstream sync \
+            --ref "$CANDIDATE_REF" \
+            --expected-commit "$CANDIDATE_COMMIT" \
+            --base "$BASE_SHA" \
+            --json > "$ARTIFACT_DIR/sync-report.json"
+          sync_exit=$?
+          set -e
+          cat "$ARTIFACT_DIR/sync-report.json"
+          if [[ "$sync_exit" -ne 0 ]]; then
+            exit "$sync_exit"
+          fi
+
+          sync_values="$(node -e '
+            const fs = require("node:fs");
+            const report = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            if (report.status !== "sync-prepared" || !report.base?.commit || !report.candidate?.commit || !report.candidate?.canonicalStableRef || !report.sync?.worktree || !report.sync?.branch || !report.sync?.headCommit) {
+              throw new Error("Synchronization did not produce a PR-ready report.");
+            }
+            if (report.base.commit !== process.argv[2] || report.candidate.commit !== process.argv[3] || report.candidate.canonicalStableRef !== process.argv[4]) {
+              throw new Error("Synchronization report does not match the checked immutable inputs.");
+            }
+            for (const value of [report.base.commit, report.candidate.commit, report.candidate.canonicalStableRef, report.sync.worktree, report.sync.branch, report.sync.headCommit]) console.log(value);
+          ' "$ARTIFACT_DIR/sync-report.json" "$BASE_SHA" "$CANDIDATE_COMMIT" "$CANDIDATE_REF")"
+          mapfile -t values <<< "$sync_values"
+          echo "base_sha=${values[0]}" >> "$GITHUB_OUTPUT"
+          echo "candidate_commit=${values[1]}" >> "$GITHUB_OUTPUT"
+          echo "candidate_ref=${values[2]}" >> "$GITHUB_OUTPUT"
+          echo "worktree=${values[3]}" >> "$GITHUB_OUTPUT"
+          echo "branch=${values[4]}" >> "$GITHUB_OUTPUT"
+          echo "head_commit=${values[5]}" >> "$GITHUB_OUTPUT"
+
+      - name: Create immutable candidate bundle
+        env:
+          ARTIFACT_DIR: ${{ runner.temp }}/piflow-upstream-${{ github.run_id }}
+          WORKTREE: ${{ steps.sync.outputs.worktree }}
+          BRANCH: ${{ steps.sync.outputs.branch }}
+          HEAD_COMMIT: ${{ steps.sync.outputs.head_commit }}
+        run: |
+          set -euo pipefail
+          git -C "$WORKTREE" bundle create "$ARTIFACT_DIR/candidate.bundle" --all
+          git -C "$WORKTREE" rev-parse "$BRANCH" | grep -Fx "$HEAD_COMMIT"
+          bundle_check="$(mktemp -d)"
+          trap 'rm -rf "$bundle_check"' EXIT
+          git clone --quiet --no-checkout "$ARTIFACT_DIR/candidate.bundle" "$bundle_check/repository"
+          test "$(git -C "$bundle_check/repository" rev-parse "origin/$BRANCH")" = "$HEAD_COMMIT"
+
+      - name: Upload immutable synchronization bundle
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: upstream-sync-${{ github.run_id }}
+          path: ${{ runner.temp }}/piflow-upstream-${{ github.run_id }}/*
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    if: ${{ needs.prepare.result == 'success' }}
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    outputs:
+      base_sha: ${{ needs.prepare.outputs.base_sha }}
+      candidate_commit: ${{ needs.prepare.outputs.candidate_commit }}
+      candidate_ref: ${{ needs.prepare.outputs.candidate_ref }}
+      branch: ${{ needs.prepare.outputs.branch }}
+      head_commit: ${{ needs.prepare.outputs.head_commit }}
+    env:
+      BASE_SHA: ${{ needs.prepare.outputs.base_sha }}
+      CANDIDATE_COMMIT: ${{ needs.prepare.outputs.candidate_commit }}
+      CANDIDATE_REF: ${{ needs.prepare.outputs.candidate_ref }}
+      BRANCH: ${{ needs.prepare.outputs.branch }}
+      HEAD_COMMIT: ${{ needs.prepare.outputs.head_commit }}
+    steps:
+      - name: Checkout default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: main
+          persist-credentials: false
+
+      - name: Download immutable synchronization bundle
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: upstream-sync-${{ github.run_id }}
+          path: upstream-artifacts
+
+      - name: Push verified candidate branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bundle="upstream-artifacts/candidate.bundle"
+          git fetch "$bundle" "refs/heads/$BRANCH:refs/remotes/bundle/candidate"
+          test "$(git rev-parse refs/remotes/bundle/candidate)" = "$HEAD_COMMIT"
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          remote_branch_sha="$(git ls-remote origin "refs/heads/$BRANCH" | awk '{print $1}')"
+          git push --force-with-lease="refs/heads/$BRANCH:$remote_branch_sha" origin "refs/remotes/bundle/candidate:refs/heads/$BRANCH"
+
+  candidate-ci:
+    needs: publish
+    uses: ./.github/workflows/ci.yml
+    with:
+      checkout_ref: ${{ needs.publish.outputs.head_commit }}
+      trusted_ref: ${{ needs.publish.outputs.base_sha }}
+      expected_base_sha: ${{ needs.publish.outputs.base_sha }}
+      expected_upstream_ref: ${{ needs.publish.outputs.candidate_ref }}
+      expected_upstream_commit: ${{ needs.publish.outputs.candidate_commit }}
+      expected_candidate_head_sha: ${{ needs.publish.outputs.head_commit }}
+    permissions:
+      contents: read
+
+  open-pr:
+    if: ${{ needs.candidate-ci.result == 'success' }}
+    needs:
+      - publish
+      - candidate-ci
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: write
+    env:
+      BRANCH: ${{ needs.publish.outputs.branch }}
+      BASE_SHA: ${{ needs.publish.outputs.base_sha }}
+      CANDIDATE_COMMIT: ${{ needs.publish.outputs.candidate_commit }}
+      CANDIDATE_REF: ${{ needs.publish.outputs.candidate_ref }}
+      HEAD_COMMIT: ${{ needs.publish.outputs.head_commit }}
+    steps:
+      - name: Download check report
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: upstream-check-${{ github.run_id }}
+          path: reports/check
+
+      - name: Download synchronization report
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: upstream-sync-${{ github.run_id }}
+          path: reports/sync
+
+      - name: Open or update upstream pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          body_file="$(mktemp)"
+          trap 'rm -f "$body_file"' EXIT
+          {
+            echo "## Upstream synchronization"
+            echo
+            echo "This PR was prepared by the PiFlow upstream workflow after isolated synchronization and trusted CI verification."
+            echo
+            printf '%s\n' "- Candidate: $CANDIDATE_REF at $CANDIDATE_COMMIT"
+            printf '%s\n' "- PiFlow base: $BASE_SHA"
+            printf '%s\n' "- Candidate branch head: $HEAD_COMMIT"
+            echo "- Release: manual and separate; merging this PR does not publish PiFlow."
+            echo
+            echo "The exact machine-readable reports are attached to workflow run $GITHUB_RUN_ID."
+            echo
+            echo "### Promotion choices"
+            echo
+            echo "- Merge only: use Release Promotion with merge-only."
+            echo "- Merge and release: use Release Promotion with merge-and-release."
+          } > "$body_file"
+
+          pr_number="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --base main --state open --json number --jq '.[0].number // empty')"
+          if [[ -n "$pr_number" ]]; then
+            gh pr edit "$pr_number" --repo "$GITHUB_REPOSITORY" \
+              --title "chore: sync upstream Pi ${CANDIDATE_REF}" \
+              --body-file "$body_file"
+            echo "Updated PR #$pr_number"
+          else
+            gh pr create --repo "$GITHUB_REPOSITORY" \
+              --base main \
+              --head "$BRANCH" \
+              --title "chore: sync upstream Pi ${CANDIDATE_REF}" \
+              --body-file "$body_file"
+          fi

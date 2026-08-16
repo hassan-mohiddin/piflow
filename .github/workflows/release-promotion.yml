@@ -1,0 +1,482 @@
+name: Release Promotion
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Manual promotion operation"
+        required: true
+        type: choice
+        options:
+          - merge-only
+          - merge-and-release
+          - release-current-main
+      pr_number:
+        description: "Upstream PR number for merge-only or merge-and-release"
+        required: false
+        type: string
+      expected_pr_head_sha:
+        description: "Exact approved PR head commit"
+        required: false
+        type: string
+      expected_main_sha:
+        description: "Exact current main commit for release-current-main"
+        required: false
+        type: string
+      release_bump:
+        description: "PiFlow release bump for a release operation"
+        required: false
+        type: choice
+        options:
+          - patch
+          - minor
+        default: patch
+
+permissions: {}
+
+concurrency:
+  group: release-promotion
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: "22"
+
+jobs:
+  validate_inputs:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      mode: ${{ steps.inputs.outputs.mode }}
+      pr_number: ${{ steps.inputs.outputs.pr_number }}
+      expected_pr_head_sha: ${{ steps.inputs.outputs.expected_pr_head_sha }}
+      expected_main_sha: ${{ steps.inputs.outputs.expected_main_sha }}
+      release_bump: ${{ steps.inputs.outputs.release_bump }}
+    steps:
+      - name: Checkout default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: main
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Validate manual promotion inputs
+        id: inputs
+        env:
+          PROMOTION_MODE: ${{ inputs.mode }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          EXPECTED_PR_HEAD_SHA: ${{ inputs.expected_pr_head_sha }}
+          EXPECTED_MAIN_SHA: ${{ inputs.expected_main_sha }}
+          RELEASE_BUMP: ${{ inputs.release_bump }}
+        run: |
+          set -euo pipefail
+          effective_release_bump="${RELEASE_BUMP:-}"
+          if [[ "$PROMOTION_MODE" == "merge-only" ]]; then
+            effective_release_bump=""
+          fi
+          promotion_json="$(node scripts/piflow-workflow.mjs promotion \
+            --mode "$PROMOTION_MODE" \
+            --pr-number "${PR_NUMBER:-}" \
+            --expected-pr-head-sha "${EXPECTED_PR_HEAD_SHA:-}" \
+            --expected-main-sha "${EXPECTED_MAIN_SHA:-}" \
+            --release-bump "$effective_release_bump")"
+          echo "$promotion_json"
+          echo "mode=$(node -e 'console.log(JSON.parse(process.argv[1]).mode)' "$promotion_json")" >> "$GITHUB_OUTPUT"
+          echo "pr_number=$(node -e 'console.log(JSON.parse(process.argv[1]).prNumber ?? "")' "$promotion_json")" >> "$GITHUB_OUTPUT"
+          echo "expected_pr_head_sha=$(node -e 'console.log(JSON.parse(process.argv[1]).expectedPrHeadSha ?? "")' "$promotion_json")" >> "$GITHUB_OUTPUT"
+          echo "expected_main_sha=$(node -e 'console.log(JSON.parse(process.argv[1]).expectedMainSha ?? "")' "$promotion_json")" >> "$GITHUB_OUTPUT"
+          echo "release_bump=$(node -e 'console.log(JSON.parse(process.argv[1]).releaseBump ?? "")' "$promotion_json")" >> "$GITHUB_OUTPUT"
+
+  validate_pr:
+    if: ${{ needs.validate_inputs.outputs.mode == 'merge-only' || needs.validate_inputs.outputs.mode == 'merge-and-release' }}
+    needs: validate_inputs
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      pr_number: ${{ steps.validate.outputs.pr_number }}
+      base_sha: ${{ steps.validate.outputs.base_sha }}
+      head_sha: ${{ steps.validate.outputs.head_sha }}
+      head_ref: ${{ steps.validate.outputs.head_ref }}
+      candidate_ref: ${{ steps.validate.outputs.candidate_ref }}
+      candidate_commit: ${{ steps.validate.outputs.candidate_commit }}
+    steps:
+      - name: Checkout trusted default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: main
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Validate PR and candidate provenance
+        id: validate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ needs.validate_inputs.outputs.pr_number }}
+          EXPECTED_HEAD_SHA: ${{ needs.validate_inputs.outputs.expected_pr_head_sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p promotion-artifacts
+          current_main_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+          pr_json="$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json state,isDraft,baseRefName,baseRefOid,headRefName,headRefOid,mergeable,reviewDecision)"
+          printf '%s\n' "$pr_json" > promotion-artifacts/pr-before-merge.json
+          node -e '
+            const pr = JSON.parse(process.argv[1]);
+            const expected = process.argv[2].toLowerCase();
+            const currentMain = process.argv[3].toLowerCase();
+            if (pr.state !== "OPEN" || pr.isDraft) throw new Error("The selected upstream PR must be open and ready for review.");
+            if (pr.baseRefName !== "main") throw new Error("The selected PR must target main.");
+            if (!String(pr.headRefName).startsWith("piflow/upstream/")) throw new Error("The selected PR is not a PiFlow upstream branch.");
+            if (pr.headRefOid.toLowerCase() !== expected) throw new Error("The PR head changed after approval.");
+            if (pr.baseRefOid.toLowerCase() !== currentMain) throw new Error("The PR base is no longer the current main commit.");
+            if (pr.mergeable !== "MERGEABLE") throw new Error(`The PR is not mergeable: ${pr.mergeable}.`);
+            if (pr.reviewDecision !== "APPROVED") throw new Error(`The PR review decision is ${pr.reviewDecision ?? "PENDING"}, not APPROVED.`);
+          ' "$pr_json" "$EXPECTED_HEAD_SHA" "$current_main_sha"
+
+          head_ref="$(node -e 'console.log(JSON.parse(process.argv[1]).headRefName)' "$pr_json")"
+          git fetch --quiet --no-tags origin "$EXPECTED_HEAD_SHA"
+          git show "$EXPECTED_HEAD_SHA:piflow-upstream.json" > promotion-artifacts/candidate-manifest.json
+          candidate_ref="$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).accepted.ref' promotion-artifacts/candidate-manifest.json)"
+          candidate_commit="$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).accepted.commit' promotion-artifacts/candidate-manifest.json)"
+          candidate_version="$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).accepted.version' promotion-artifacts/candidate-manifest.json)"
+          node -e '
+            const fs = require("node:fs");
+            const manifest = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            const trustedManifest = JSON.parse(fs.readFileSync("piflow-upstream.json", "utf8"));
+            const accepted = manifest.accepted;
+            const sourceKeys = ["repository", "stableTagPattern", "developmentRef", "packageManifest"];
+            if (sourceKeys.some((key) => manifest.source?.[key] !== trustedManifest.source?.[key])) {
+              throw new Error("The PR manifest changed the trusted upstream source policy.");
+            }
+            if (!accepted || !/^v[0-9]+\\.[0-9]+\\.[0-9]+$/.test(accepted.ref) || accepted.version !== accepted.ref.slice(1) || !/^[0-9a-f]{40}$/i.test(accepted.commit)) {
+              throw new Error("The PR manifest does not contain one valid stable upstream identity.");
+            }
+          ' promotion-artifacts/candidate-manifest.json
+          node scripts/piflow.mjs upstream check --ref "$candidate_ref" --json > promotion-artifacts/candidate-report.json
+          node -e '
+            const report = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+            const expected = { ref: process.argv[2], version: process.argv[3], commit: process.argv[4].toLowerCase() };
+            const candidate = report.candidate;
+            if (!report.ok || !candidate || candidate.canonicalStableRef !== expected.ref || candidate.version !== expected.version || candidate.commit.toLowerCase() !== expected.commit || candidate.eligibleForSync !== true) {
+              throw new Error("The PR manifest does not match a currently valid upstream candidate.");
+            }
+          ' promotion-artifacts/candidate-report.json "$candidate_ref" "$candidate_version" "$candidate_commit"
+
+          echo "pr_number=$PR_NUMBER" >> "$GITHUB_OUTPUT"
+          echo "base_sha=$current_main_sha" >> "$GITHUB_OUTPUT"
+          echo "head_sha=$EXPECTED_HEAD_SHA" >> "$GITHUB_OUTPUT"
+          echo "head_ref=$head_ref" >> "$GITHUB_OUTPUT"
+          echo "candidate_ref=$candidate_ref" >> "$GITHUB_OUTPUT"
+          echo "candidate_commit=$candidate_commit" >> "$GITHUB_OUTPUT"
+
+      - name: Upload promotion validation evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: promotion-pr-${{ github.run_id }}
+          path: promotion-artifacts/*
+          if-no-files-found: error
+          retention-days: 30
+
+  candidate_ci:
+    needs: validate_pr
+    uses: ./.github/workflows/ci.yml
+    with:
+      checkout_ref: ${{ needs.validate_pr.outputs.head_sha }}
+      trusted_ref: ${{ needs.validate_pr.outputs.base_sha }}
+      expected_base_sha: ${{ needs.validate_pr.outputs.base_sha }}
+      expected_upstream_ref: ${{ needs.validate_pr.outputs.candidate_ref }}
+      expected_upstream_commit: ${{ needs.validate_pr.outputs.candidate_commit }}
+      expected_candidate_head_sha: ${{ needs.validate_pr.outputs.head_sha }}
+    permissions:
+      contents: read
+
+  merge_pr:
+    if: ${{ needs.validate_inputs.outputs.mode == 'merge-only' || needs.validate_inputs.outputs.mode == 'merge-and-release' }}
+    needs:
+      - validate_inputs
+      - validate_pr
+      - candidate_ci
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      merge_sha: ${{ steps.merge.outputs.merge_sha }}
+    steps:
+      - name: Checkout trusted default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: main
+          persist-credentials: false
+
+      - name: Create and push exact-base merge
+        id: merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ needs.validate_pr.outputs.pr_number }}
+          HEAD_REF: ${{ needs.validate_pr.outputs.head_ref }}
+          EXPECTED_BASE_SHA: ${{ needs.validate_pr.outputs.base_sha }}
+          EXPECTED_HEAD_SHA: ${{ needs.validate_pr.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+          current_main_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+          if [[ "$current_main_sha" != "$EXPECTED_BASE_SHA" ]]; then
+            echo "main changed after candidate verification: $EXPECTED_BASE_SHA -> $current_main_sha" >&2
+            exit 1
+          fi
+
+          pr_json="$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json state,isDraft,baseRefName,baseRefOid,headRefOid,mergeable,reviewDecision)"
+          node -e '
+            const pr = JSON.parse(process.argv[1]);
+            if (pr.state !== "OPEN" || pr.isDraft || pr.baseRefName !== "main" || pr.baseRefOid.toLowerCase() !== process.argv[2].toLowerCase() || pr.headRefOid.toLowerCase() !== process.argv[3].toLowerCase() || pr.mergeable !== "MERGEABLE" || pr.reviewDecision !== "APPROVED") {
+              throw new Error("The approved upstream PR changed before the exact-base merge.");
+            }
+          ' "$pr_json" "$EXPECTED_BASE_SHA" "$EXPECTED_HEAD_SHA"
+
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          remote_head_sha="$(git ls-remote origin "refs/heads/$HEAD_REF" | awk '{print $1}')"
+          test "$remote_head_sha" = "$EXPECTED_HEAD_SHA"
+          git fetch --quiet --no-tags origin "$EXPECTED_BASE_SHA" "$EXPECTED_HEAD_SHA"
+          git checkout --quiet --detach "$EXPECTED_BASE_SHA"
+          git config user.name "PiFlow Automation"
+          git config user.email "piflow-automation@example.invalid"
+          git merge --no-ff --no-edit "$EXPECTED_HEAD_SHA"
+          merge_sha="$(git rev-parse HEAD)"
+          merge_parents=( $(git rev-list --parents -n 1 "$merge_sha") )
+          if [[ "${#merge_parents[@]}" -ne 3 || "${merge_parents[1]}" != "$EXPECTED_BASE_SHA" || "${merge_parents[2]}" != "$EXPECTED_HEAD_SHA" ]]; then
+            echo "Constructed merge does not have the exact expected base and PR head parents." >&2
+            exit 1
+          fi
+          git push --atomic \
+            --force-with-lease="refs/heads/main:$EXPECTED_BASE_SHA" \
+            --force-with-lease="refs/heads/$HEAD_REF:$EXPECTED_HEAD_SHA" \
+            origin \
+            "$merge_sha:refs/heads/main" \
+            "$EXPECTED_HEAD_SHA:refs/heads/$HEAD_REF"
+
+          pushed_main_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+          test "$pushed_main_sha" = "$merge_sha"
+          pr_state="$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json state,mergedAt --jq '[.state, (.mergedAt // "")] | @tsv')"
+          if [[ "$pr_state" == $'OPEN\t' ]]; then
+            gh pr close "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --comment "Merged by Release Promotion as exact merge commit $merge_sha." || echo "Warning: main contains the exact merge, but the PR could not be closed automatically." >&2
+          fi
+          echo "merge_sha=$merge_sha" >> "$GITHUB_OUTPUT"
+
+  verify_merged_main:
+    needs: merge_pr
+    uses: ./.github/workflows/ci.yml
+    with:
+      checkout_ref: ${{ needs.merge_pr.outputs.merge_sha }}
+    permissions:
+      contents: read
+
+  validate_current_main:
+    if: ${{ needs.validate_inputs.outputs.mode == 'release-current-main' }}
+    needs: validate_inputs
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      main_sha: ${{ steps.validate.outputs.main_sha }}
+    steps:
+      - name: Checkout trusted default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: main
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Validate exact current main and accepted baseline
+        id: validate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_MAIN_SHA: ${{ needs.validate_inputs.outputs.expected_main_sha }}
+        run: |
+          set -euo pipefail
+          current_main_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+          test "$current_main_sha" = "$EXPECTED_MAIN_SHA"
+          accepted_ref="$(node -p 'JSON.parse(require("node:fs").readFileSync("piflow-upstream.json", "utf8")).accepted.ref')"
+          node scripts/piflow.mjs upstream check --ref "$accepted_ref" --json > current-main-report.json
+          node -e '
+            const report = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+            const manifest = JSON.parse(require("node:fs").readFileSync("piflow-upstream.json", "utf8"));
+            const accepted = manifest.accepted;
+            if (!report.ok || !report.current || !report.candidate || report.current.ref !== accepted.ref || report.current.version !== accepted.version || report.current.commit.toLowerCase() !== accepted.commit.toLowerCase() || report.candidate.canonicalStableRef !== accepted.ref || report.candidate.version !== accepted.version || report.candidate.commit.toLowerCase() !== accepted.commit.toLowerCase()) {
+              throw new Error("Current main does not contain a self-consistent accepted upstream baseline.");
+            }
+          ' current-main-report.json
+          echo "main_sha=$EXPECTED_MAIN_SHA" >> "$GITHUB_OUTPUT"
+
+  verify_current_main:
+    needs: validate_current_main
+    uses: ./.github/workflows/ci.yml
+    with:
+      checkout_ref: ${{ needs.validate_current_main.outputs.main_sha }}
+    permissions:
+      contents: read
+
+  release_target:
+    if: >-
+      ${{ always() && needs.validate_inputs.result == 'success' &&
+          ((needs.validate_inputs.outputs.mode == 'merge-and-release' && needs.verify_merged_main.result == 'success') ||
+           (needs.validate_inputs.outputs.mode == 'release-current-main' && needs.verify_current_main.result == 'success')) }}
+    needs:
+      - validate_inputs
+      - merge_pr
+      - verify_merged_main
+      - validate_current_main
+      - verify_current_main
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      base_sha: ${{ steps.release.outputs.base_sha }}
+      release_head_sha: ${{ steps.release.outputs.release_head_sha }}
+      tag: ${{ steps.release.outputs.tag }}
+      tag_commit: ${{ steps.release.outputs.tag_commit }}
+    env:
+      BASE_SHA: ${{ needs.merge_pr.outputs.merge_sha || needs.validate_current_main.outputs.main_sha }}
+      RELEASE_BUMP: ${{ needs.validate_inputs.outputs.release_bump }}
+    steps:
+      - name: Checkout exact release base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.merge_pr.outputs.merge_sha || needs.validate_current_main.outputs.main_sha }}
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Install release system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libcairo2-dev libpango1.0-dev libjpeg-dev libgif-dev librsvg2-dev fd-find ripgrep
+          sudo ln -sf "$(which fdfind)" /usr/local/bin/fd
+
+      - name: Prepare release commits and tag
+        id: release
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$BASE_SHA"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git config user.name "PiFlow Release Automation"
+          git config user.email "piflow-automation@example.invalid"
+          npm ci --ignore-scripts
+          npm run "release:${RELEASE_BUMP}"
+
+          version="$(node -p 'JSON.parse(require("node:fs").readFileSync("packages/coding-agent/package.json", "utf8")).version')"
+          tag="v$version"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag_commit="$(git rev-parse "$tag^{commit}")"
+          release_head_sha="$(git rev-parse HEAD)"
+          git show "$tag:packages/coding-agent/package.json" > release-tag-package.json
+          node -e '
+            const pkg = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+            if (`v${pkg.version}` !== process.argv[2].replace(/^v/, "v")) throw new Error("Release tag and package version do not match.");
+          ' release-tag-package.json "$tag"
+          git branch -f piflow-release-head "$release_head_sha"
+          git bundle create release.bundle --all
+          node -e '
+            const fs = require("node:fs");
+            fs.writeFileSync("release-metadata.json", JSON.stringify({ baseSha: process.argv[1], releaseHeadSha: process.argv[2], tag: process.argv[3], tagCommit: process.argv[4] }, null, 2) + "\\n");
+          ' "$BASE_SHA" "$release_head_sha" "$tag" "$tag_commit"
+          echo "base_sha=$BASE_SHA" >> "$GITHUB_OUTPUT"
+          echo "release_head_sha=$release_head_sha" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "tag_commit=$tag_commit" >> "$GITHUB_OUTPUT"
+
+      - name: Upload immutable release bundle
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-promotion-${{ github.run_id }}
+          path: |
+            release.bundle
+            release-metadata.json
+          if-no-files-found: error
+          retention-days: 30
+
+  push_release:
+    needs: release_target
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.push.outputs.tag }}
+      tag_commit: ${{ steps.push.outputs.tag_commit }}
+    steps:
+      - name: Checkout current default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: main
+          persist-credentials: false
+
+      - name: Download immutable release bundle
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-promotion-${{ github.run_id }}
+          path: release-artifact
+
+      - name: Push exact release base and tag
+        id: push
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          base_sha="$(node -p 'JSON.parse(require("node:fs").readFileSync("release-artifact/release-metadata.json", "utf8")).baseSha')"
+          release_head_sha="$(node -p 'JSON.parse(require("node:fs").readFileSync("release-artifact/release-metadata.json", "utf8")).releaseHeadSha')"
+          tag="$(node -p 'JSON.parse(require("node:fs").readFileSync("release-artifact/release-metadata.json", "utf8")).tag')"
+          tag_commit="$(node -p 'JSON.parse(require("node:fs").readFileSync("release-artifact/release-metadata.json", "utf8")).tagCommit')"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          git fetch "release-artifact/release.bundle" "refs/heads/piflow-release-head:refs/remotes/bundle/release-head" "refs/tags/$tag:refs/tags/$tag"
+          test "$(git rev-parse refs/remotes/bundle/release-head)" = "$release_head_sha"
+          test "$(git rev-parse "refs/tags/$tag^{commit}")" = "$tag_commit"
+
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          current_main_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+          test "$current_main_sha" = "$base_sha"
+          git merge-base --is-ancestor "$base_sha" "$release_head_sha"
+          git merge-base --is-ancestor "$tag_commit" "$release_head_sha"
+          existing_tag_sha="$(git ls-remote origin "refs/tags/$tag" | awk '{print $1}')"
+          if [[ -n "$existing_tag_sha" && "$existing_tag_sha" != "$tag_commit" ]]; then
+            echo "Release tag $tag already exists at a different commit." >&2
+            exit 1
+          fi
+          git push --atomic \
+            --force-with-lease="refs/heads/main:$base_sha" \
+            origin \
+            "$release_head_sha:refs/heads/main" \
+            "refs/tags/$tag:refs/tags/$tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "tag_commit=$tag_commit" >> "$GITHUB_OUTPUT"
+
+  publish_release:
+    needs: push_release
+    uses: ./.github/workflows/build-binaries.yml
+    with:
+      tag: ${{ needs.push_release.outputs.tag }}
+      tag_commit: ${{ needs.push_release.outputs.tag_commit }}
+    permissions:
+      actions: read
+      contents: write
+      id-token: write

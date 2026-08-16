@@ -1,41 +1,48 @@
 name: Build Binaries
 
 on:
-  push:
-    tags:
-      - 'v*'
+  # Releases are promoted only by the manual release-promotion workflow.
+  workflow_call:
+    inputs:
+      tag:
+        description: "Exact release tag to build and publish"
+        required: true
+        type: string
+      tag_commit:
+        description: "Exact commit resolved by the release tag"
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Tag to build (e.g., v0.12.0)'
+        description: "Tag to build (e.g., v0.12.0)"
         required: true
-        type: string
-      source_ref:
-        description: 'Source ref to build/publish (defaults to tag; use only for release recovery)'
-        required: false
         type: string
 
 permissions: {}
 
 concurrency:
-  group: build-binaries-${{ github.event.inputs.tag || github.ref_name }}
+  group: build-binaries-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
   # Keep the public GitHub Release publication last. Binary assets are staged in
   # a draft release first; cleanup removes the draft if later publishing fails.
   build:
+    outputs:
+      tag_commit: ${{ steps.validate.outputs.tag_commit }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
     env:
-      RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
-      SOURCE_REF: ${{ github.event.inputs.source_ref || github.event.inputs.tag || github.ref_name }}
+      EXPECTED_TAG_COMMIT: ${{ inputs.tag_commit || '' }}
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ env.SOURCE_REF }}
+          fetch-depth: 0
+          ref: ${{ inputs.tag_commit || env.RELEASE_TAG }}
           persist-credentials: false
 
       - name: Setup Bun
@@ -46,8 +53,24 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: '22'
-          registry-url: 'https://registry.npmjs.org'
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Validate release tag and source identity
+        id: validate
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"
+          tag_commit="$(git rev-parse "$RELEASE_TAG^{commit}")"
+          test "$(git rev-parse HEAD)" = "$tag_commit"
+          if [[ -n "$EXPECTED_TAG_COMMIT" && "$tag_commit" != "$EXPECTED_TAG_COMMIT" ]]; then
+            echo "Release tag $RELEASE_TAG resolved to $tag_commit, expected $EXPECTED_TAG_COMMIT." >&2
+            exit 1
+          fi
+          package_version="$(node -p 'JSON.parse(require("node:fs").readFileSync("packages/coding-agent/package.json", "utf8")).version')"
+          test "$package_version" = "${RELEASE_TAG#v}"
+          echo "tag_commit=$tag_commit" >> "$GITHUB_OUTPUT"
 
       - name: Hydrate release model data
         run: npm run hydrate:model-data
@@ -153,7 +176,7 @@ jobs:
       contents: write
     env:
       GH_REPO: ${{ github.repository }}
-      RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - name: Download GitHub release payload
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -239,28 +262,38 @@ jobs:
 
   publish-npm:
     runs-on: ubuntu-latest
-    needs: stage-github-release
+    needs:
+      - build
+      - stage-github-release
     environment: npm-publish
     permissions:
       contents: read
       id-token: write
     env:
-      RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
-      SOURCE_REF: ${{ github.event.inputs.source_ref || github.event.inputs.tag || github.ref_name }}
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      RELEASE_TAG_COMMIT: ${{ needs.build.outputs.tag_commit }}
       # Bootstrap only: remove after the first publish and configure npm Trusted Publishing.
       NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ env.SOURCE_REF }}
+          fetch-depth: 0
+          ref: ${{ env.RELEASE_TAG_COMMIT }}
           persist-credentials: false
+
+      - name: Revalidate exact release tag commit
+        run: |
+          set -euo pipefail
+          tag_commit="$(git rev-parse "$RELEASE_TAG^{commit}")"
+          test "$tag_commit" = "$RELEASE_TAG_COMMIT"
+          test "$(git rev-parse HEAD)" = "$RELEASE_TAG_COMMIT"
 
       - name: Setup Node.js
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: '22'
-          registry-url: 'https://registry.npmjs.org'
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
           cache: npm
 
       - name: Install system dependencies
@@ -301,7 +334,7 @@ jobs:
       contents: write
     env:
       GH_REPO: ${{ github.repository }}
-      RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - name: Publish staged GitHub Release
         env:
@@ -333,7 +366,7 @@ jobs:
       contents: write
     env:
       GH_REPO: ${{ github.repository }}
-      RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - name: Delete draft GitHub Release after failure
         env:
