@@ -5,14 +5,169 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      checkout_ref:
+        description: "Exact ref to verify"
+        required: false
+        default: ""
+        type: string
+      trusted_ref:
+        description: "Trusted PiFlow ref containing the verification implementation"
+        required: false
+        default: main
+        type: string
+      expected_base_sha:
+        description: "Expected PiFlow base commit for an upstream candidate"
+        required: false
+        default: ""
+        type: string
+      expected_upstream_ref:
+        description: "Expected canonical upstream stable ref for an upstream candidate"
+        required: false
+        default: ""
+        type: string
+      expected_upstream_commit:
+        description: "Expected upstream commit for an upstream candidate"
+        required: false
+        default: ""
+        type: string
+      expected_candidate_head_sha:
+        description: "Expected candidate branch head commit"
+        required: false
+        default: ""
+        type: string
 
 permissions: {}
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ inputs.checkout_ref || github.sha }}
   cancel-in-progress: true
 
 jobs:
+  upstream-baseline:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: ${{ inputs.checkout_ref || github.sha }}
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+
+      - name: Revalidate accepted upstream identity
+        run: |
+          set -euo pipefail
+          accepted_ref="$(node -p 'JSON.parse(require("node:fs").readFileSync("piflow-upstream.json", "utf8")).accepted.ref')"
+          accepted_version="$(node -p 'JSON.parse(require("node:fs").readFileSync("piflow-upstream.json", "utf8")).accepted.version')"
+          accepted_commit="$(node -p 'JSON.parse(require("node:fs").readFileSync("piflow-upstream.json", "utf8")).accepted.commit')"
+          node scripts/piflow.mjs upstream check --ref "$accepted_ref" --json > upstream-baseline-report.json
+          node -e '
+            const report = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+            const expected = { ref: process.argv[2], version: process.argv[3], commit: process.argv[4].toLowerCase() };
+            const candidate = report.candidate;
+            if (!report.ok || !candidate) throw new Error("Upstream baseline revalidation did not produce a valid report.");
+            if (candidate.canonicalStableRef !== expected.ref || candidate.version !== expected.version || candidate.commit.toLowerCase() !== expected.commit) {
+              throw new Error("Accepted upstream manifest does not match the canonical upstream ref.");
+            }
+          ' upstream-baseline-report.json "$accepted_ref" "$accepted_version" "$accepted_commit"
+
+  upstream-candidate:
+    if: ${{ inputs.expected_upstream_commit != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout trusted verification implementation
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          path: trusted
+          ref: ${{ inputs.trusted_ref || 'main' }}
+          persist-credentials: false
+
+      - name: Checkout exact candidate
+        uses: actions/checkout@3d3c42e5aac5ba805da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          path: candidate
+          ref: ${{ inputs.checkout_ref || github.sha }}
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+
+      - name: Verify exact candidate provenance
+        env:
+          EXPECTED_BASE_SHA: ${{ inputs.expected_base_sha }}
+          EXPECTED_UPSTREAM_REF: ${{ inputs.expected_upstream_ref }}
+          EXPECTED_UPSTREAM_COMMIT: ${{ inputs.expected_upstream_commit }}
+          EXPECTED_CANDIDATE_HEAD_SHA: ${{ inputs.expected_candidate_head_sha }}
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          actual_head="$(git rev-parse HEAD)"
+          test "$actual_head" = "$EXPECTED_CANDIDATE_HEAD_SHA"
+
+          git show HEAD:piflow-upstream.json > candidate-manifest.json
+          node -e '
+            const fs = require("node:fs");
+            const manifest = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            const trustedManifest = JSON.parse(fs.readFileSync(`${process.env.GITHUB_WORKSPACE}/trusted/piflow-upstream.json`, "utf8"));
+            const expected = { ref: process.argv[2], commit: process.argv[3].toLowerCase() };
+            const accepted = manifest.accepted;
+            const sourceKeys = ["repository", "stableTagPattern", "developmentRef", "packageManifest"];
+            if (sourceKeys.some((key) => manifest.source?.[key] !== trustedManifest.source?.[key])) {
+              throw new Error("Candidate manifest changed the trusted upstream source policy.");
+            }
+            if (!accepted || accepted.ref !== expected.ref || accepted.commit.toLowerCase() !== expected.commit) {
+              throw new Error("Candidate manifest does not match the verified upstream identity.");
+            }
+            if (!/^v[0-9]+\\.[0-9]+\\.[0-9]+$/.test(accepted.ref) || accepted.version !== accepted.ref.slice(1)) {
+              throw new Error("Candidate manifest does not contain a stable release identity.");
+            }
+          ' candidate-manifest.json "$EXPECTED_UPSTREAM_REF" "$EXPECTED_UPSTREAM_COMMIT"
+
+          EXPECTED_UPSTREAM_REF="$EXPECTED_UPSTREAM_REF" \
+          EXPECTED_UPSTREAM_COMMIT="$EXPECTED_UPSTREAM_COMMIT" \
+          REPO_ROOT="$GITHUB_WORKSPACE/candidate" \
+          node --input-type=module <<'NODE' > candidate-report.json
+          import { pathToFileURL } from "node:url";
+
+          const { checkUpstream } = await import(
+            pathToFileURL(`${process.env.GITHUB_WORKSPACE}/trusted/scripts/piflow-upstream.mjs`).href,
+          );
+          const result = await checkUpstream({
+            ref: process.env.EXPECTED_UPSTREAM_REF,
+            repoRoot: process.env.REPO_ROOT,
+          });
+          process.stdout.write(JSON.stringify(result.report));
+          NODE
+          node -e '
+            const report = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+            const expectedCommit = process.argv[2].toLowerCase();
+            if (!report.ok || !report.candidate || report.candidate.commit.toLowerCase() !== expectedCommit || report.candidate.canonicalStableRef !== report.candidate.ref || report.candidate.version !== report.candidate.canonicalStableRef.slice(1)) {
+              throw new Error("Exact upstream candidate revalidation failed.");
+            }
+          ' candidate-report.json "$EXPECTED_UPSTREAM_COMMIT"
+
+          merge_commit="$(git rev-parse "$EXPECTED_CANDIDATE_HEAD_SHA^1")"
+          merge_parents=( $(git rev-list --parents -n 1 "$merge_commit") )
+          if [[ "${#merge_parents[@]}" -ne 3 || "${merge_parents[1]}" != "$EXPECTED_BASE_SHA" || "${merge_parents[2]}" != "$EXPECTED_UPSTREAM_COMMIT" ]]; then
+            echo "Candidate merge parents do not match the exact base and upstream commits." >&2
+            exit 1
+          fi
+
   build-check-test:
     runs-on: ubuntu-latest
     permissions:
@@ -21,6 +176,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
+          ref: ${{ inputs.checkout_ref || github.sha }}
           persist-credentials: false
 
       - name: Setup Node.js
@@ -33,7 +190,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libcairo2-dev libpango1.0-dev libjpeg-dev libgif-dev librsvg2-dev fd-find ripgrep
-          sudo ln -s $(which fdfind) /usr/local/bin/fd
+          sudo ln -s "$(which fdfind)" /usr/local/bin/fd
 
       - name: Install dependencies
         run: npm ci --ignore-scripts

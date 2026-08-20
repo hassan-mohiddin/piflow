@@ -6,6 +6,7 @@
 
 - Added PiFlow-owned released launch and transactional user-state import with isolated state, import receipts, rollback backups, and opt-in credential transfer.
 - Added PiFlow local-development launch mode with isolated global state and an explicit self-update guard.
+- Added scheduled/manual upstream synchronization through verified pull requests and workflow-only manual merge/release promotion modes.
 - Added host-issued extension distribution identity and versioned capability metadata at factory-load time.
 - Added fullscreen transcript search with `Ctrl+Shift+F`, incremental match highlighting, configurable search match theme colors, and next/previous navigation with `Enter`/`Ctrl+G` and `Shift+Enter`/`Ctrl+Shift+G`.
 - Added experimental strict JSON-schema constrained sampling for the default `read`, `bash`, `edit`, and `write` tools under `PIFLOW_EXPERIMENTAL=1`.

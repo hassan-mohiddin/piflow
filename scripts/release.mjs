@@ -283,4 +283,4 @@ console.log("Release commits and tag are local; no remote was pushed.");
 console.log(`Push main and v${version} separately when publication is authorized.`);
 console.log();
 
-console.log(`=== Prepared PiFlow release v${version}; GitHub Actions publication starts after the authorized tag push ===`);
+console.log(`=== Prepared PiFlow release v${version}; GitHub Actions publication starts after the authorized Release Promotion push ===`);
